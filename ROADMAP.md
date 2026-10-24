@@ -8,6 +8,12 @@
 
 ### 基础功能
 
+### 3. 宿主 API（Host API）设计
+
+- [ ] 定义宿主调用协议：`host_call <Module>.<Func> <Args...>`
+- [ ] 在 qvm.rs 中增加 HostCall 指令
+- [ ] 设计一个 FFI 接口，让 Rust/C++ 宿主能注册函数
+
 ### 4. 调试器
 
 - [ ] `--debug` 模式：每条指令执行前打印栈状态
