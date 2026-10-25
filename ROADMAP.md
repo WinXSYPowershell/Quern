@@ -29,26 +29,21 @@ Go 前端 `translateLoop` 在 `expandLoop == false` 时直接 `return`，不生�
 
 建议：使用循环时始终加 `--ExpandLoop`。
 
-#### 2 `Console.Info` 多词内容
 
-`Console.Info(Hello World)` 在 Qvm 下会被 tokenizer 拆分为 `out Hello` + 未知指令 `World`。
-
-建议：始终使用 `Console.Info(Hello World)`。
-
-#### 3 `Import` 不加载模块
+#### 2 `Import` 不加载模块
 
 `Import X` 仅打印 `[Info] Importing X`。
 
 建议：使用 QLM 安装 `.js` Mod，并通过 Mod 的 `Quern.Reg` 注入语法；或直接使用 `#VMCODE` 内联字节码。
 
-#### 4 AOT 前端不展开 `Alias`
+#### 3 AOT 前端不展开 `Alias`
 
 C++ 前端 `parseInstruction` 没有 Alias 处理路径。
 
-#### 5 已知不一致
+#### 4 已知不一致
 `arg_logics.rs` 中向 QLM 传递的模块管理参数是**小写**（如 `--install`），而 QLM 主程序的动作比较是**大小写敏感**的（期望 `--Install`）。因此通过 Launcher 执行模块管理可能报 `Unknown action: --install`。**当前推荐直接调用 `Qlm.exe --Install ...`**（大写形式）。此问题属于启动器与 QLM 的接口不一致，修复方式是在 `arg_logics.rs` 中改为大写动作名。
 
-#### 6 关于 AOT 的 del 问题
+#### 5 关于 AOT 的 del 问题
 触发条件：任何经过 AOT 编译（QuernBuild）并运行的程序，只要执行到 del 之后紧跟 psh。
 这不止影响循环——任何 del x → crt x → psh x v 的模式都会炸。
 
