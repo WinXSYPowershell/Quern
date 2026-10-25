@@ -5,9 +5,6 @@
 ---
 
 ## 🎯 一、核心功能（Core）
-
-### 基础功能
-
 ### 3. 宿主 API（Host API）设计
 
 - [ ] 定义宿主调用协议：`host_call <Module>.<Func> <Args...>`
@@ -19,7 +16,7 @@
 - [ ] `--debug` 模式：每条指令执行前打印栈状态
 - [ ] 支持断点（`--breakpoint <line>`）
 - [ ] 支持单步执行（`--step`）
-- [ ] 支持变量查看（`--print-stack`）
+- [ ] 支持变量查看（`--print-stack`）   
 
 ### 5.完整项目
  `Quern.Reg` Mod 语法  ✅  ❌  AOT 前端不加载 Mod 
@@ -50,6 +47,10 @@ C++ 前端 `parseInstruction` 没有 Alias 处理路径。
 
 #### 5 已知不一致
 `arg_logics.rs` 中向 QLM 传递的模块管理参数是**小写**（如 `--install`），而 QLM 主程序的动作比较是**大小写敏感**的（期望 `--Install`）。因此通过 Launcher 执行模块管理可能报 `Unknown action: --install`。**当前推荐直接调用 `Qlm.exe --Install ...`**（大写形式）。此问题属于启动器与 QLM 的接口不一致，修复方式是在 `arg_logics.rs` 中改为大写动作名。
+
+#### 6 关于 AOT 的 del 问题
+触发条件：任何经过 AOT 编译（QuernBuild）并运行的程序，只要执行到 del 之后紧跟 psh。
+这不止影响循环——任何 del x → crt x → psh x v 的模式都会炸。
 
 ## 📚 二、文档与教育（Documentation）
 
