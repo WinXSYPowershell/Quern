@@ -110,7 +110,7 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
-        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg")
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle")
     }
 
     /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
@@ -169,6 +169,66 @@ impl Parser {
         }
 
         Err("Unmatched braces in GUI block: expected '}'".to_string())
+    }
+
+    /// 解析 fle 指令，返回 FileRead / FileWrite / FileWriteAt
+    fn parse_fle_instruction(&mut self) -> Result<Instruction, String> {
+        let first = self.next_arg()?;
+
+        if first == "wrt" {
+            // 预读第二个 token 判断是"栈写"还是"头部/尾部操作"
+            if self.pos >= self.tokens.len() {
+                return Err("Unexpected end of input after 'wrt'".to_string());
+            }
+            let second = self.tokens[self.pos].clone();
+
+            if second == "hed" || second == "tal" {
+                let position = self.next_arg()?;              // hed / tal
+                let action = self.next_arg()?;                // rep / nre
+                if action != "rep" && action != "nre" {
+                    return Err(format!("Invalid file action: {}. Use 'rep' or 'nre'.", action));
+                }
+                let path = self.next_arg()?;
+                let content_token = self.next_arg()?;
+                let content_is_var = Self::is_variable(&content_token);
+                let content = if content_is_var {
+                    content_token[1..content_token.len() - 1].to_string()
+                } else {
+                    content_token
+                };
+                Ok(Instruction::FileWriteAt {
+                    position,
+                    action,
+                    path,
+                    content: (content, content_is_var),
+                })
+            } else if Self::is_variable(&second) {
+                let stack_ref = self.next_arg()?;             // @stack@
+                let stack_name = stack_ref[1..stack_ref.len() - 1].to_string();
+                let path = self.next_arg()?;
+                let mode = self.next_arg()?;
+                if mode != "lne" && mode != "nle" {
+                    return Err(format!("Invalid file mode: {}. Use 'lne' or 'nle'.", mode));
+                }
+                Ok(Instruction::FileWrite { stack: stack_name, path, mode })
+            } else {
+                Err(format!("Invalid file write target: {}", second))
+            }
+        } else {
+            // 读模式：fle "path" @stack@ mode
+            let path = first;
+            let stack_ref = self.next_arg()?;
+            let stack_name = if Self::is_variable(&stack_ref) {
+                stack_ref[1..stack_ref.len() - 1].to_string()
+            } else {
+                stack_ref
+            };
+            let mode = self.next_arg()?;
+            if mode != "lne" && mode != "nle" {
+                return Err(format!("Invalid file mode: {}. Use 'lne' or 'nle'.", mode));
+            }
+            Ok(Instruction::FileRead { path, stack: stack_name, mode })
+        }
     }
 
     /// 解析函数体块，返回 (指令列表, 行号列表)
@@ -395,6 +455,14 @@ impl Parser {
                         stack_ref
                     };
                     block_instrs.push(Instruction::Arg(stack_name));
+                    block_line_numbers.push(current_line);
+                }
+                "fle" => {
+                    self.consume("fle")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_fle_instruction()
+                        .map_err(|e| self.create_error("FileParseError", 1015, &e).to_string())?;
+                    block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
                 _ => {
@@ -639,6 +707,13 @@ impl Parser {
                         stack_ref
                     };
                     instructions.push(Instruction::Arg(stack_name));
+                    instruction_line_numbers.push(current_line);
+                }
+                "fle" => {
+                    self.consume("fle").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_fle_instruction()
+                        .map_err(|e| self.create_error("FileParseError", 1015, &e))?;
+                    instructions.push(instr);
                     instruction_line_numbers.push(current_line);
                 }
                 _ => {

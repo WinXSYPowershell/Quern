@@ -126,6 +126,27 @@ pub enum Instruction {
         prompt_source: (String, bool),
         stack: String,
     },
+    // --- 文件操作指令 ---
+    /// 文件读取：fle "path" @stack@ mode
+    /// mode: "lne" 整个文件读成一个字符串（\n 转义为 \\n），"nle" 按行分割每行一帧
+    FileRead {
+        path: String,
+        stack: String,
+        mode: String,
+    },
+    /// 栈内容写回文件：fle wrt @stack@ "path" mode
+    FileWrite {
+        stack: String,
+        path: String,
+        mode: String,
+    },
+    /// 文件头部/尾部操作：fle wrt hed/tal rep/nre "path" <content>
+    FileWriteAt {
+        position: String,        // "hed" | "tal"
+        action: String,          // "rep" | "nre"
+        path: String,
+        content: (String, bool), // (内容, 是否为变量)
+    },
 }
 
 // ============================================================

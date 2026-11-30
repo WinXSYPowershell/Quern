@@ -1191,6 +1191,144 @@ impl QVM {
                         eprintln!("Warning: No program arguments provided (use '--' to separate program args)");
                     }
                 }
+
+                                // ============================================================
+                // File 指令执行
+                // ============================================================
+                Instruction::FileRead { path, stack, mode } => {
+                    match fs::read_to_string(path) {
+                        Ok(content) => match mode.as_str() {
+                            "lne" => {
+                                // 整个文件作为一个字符串，换行统一成 \n 后转义为字面 \\n
+                                let normalized = content.replace("\r\n", "\n");
+                                let escaped = normalized.replace('\n', "\\n");
+                                if let Some(stack_data) = self.stacks.get_mut(stack) {
+                                    stack_data.push(escaped);
+                                } else {
+                                    eprintln!("Runtime Error: Stack '{}' not found", stack);
+                                }
+                            }
+                            "nle" => {
+                                // 按行分割，每行一帧
+                                if let Some(stack_data) = self.stacks.get_mut(stack) {
+                                    for line in content.lines() {
+                                        stack_data.push(line.to_string());
+                                    }
+                                } else {
+                                    eprintln!("Runtime Error: Stack '{}' not found", stack);
+                                }
+                            }
+                            _ => {
+                                eprintln!(
+                                    "Runtime Error: Unknown file read mode '{}'. Use 'lne' or 'nle'.",
+                                    mode
+                                );
+                            }
+                        },
+                        Err(e) => eprintln!("Runtime Error: Failed to read file '{}': {}", path, e),
+                    }
+                }
+                Instruction::FileWrite { stack, path, mode } => {
+                    // 先在栈锁内取/拼好要写的内容，避免借用与 fs::write 冲突
+                    let payload: Option<String> = match self.stacks.get(stack) {
+                        Some(stack_data) => match mode.as_str() {
+                            "lne" => stack_data
+                                .last()
+                                .map(|s| s.replace("\\n", "\n")),
+                            "nle" => {
+                                if stack_data.is_empty() {
+                                    Some(String::new())
+                                } else {
+                                    let mut buf = stack_data.join("\n");
+                                    buf.push('\n');
+                                    Some(buf)
+                                }
+                            }
+                            _ => {
+                                eprintln!(
+                                    "Runtime Error: Unknown file write mode '{}'. Use 'lne' or 'nle'.",
+                                    mode
+                                );
+                                None
+                            }
+                        },
+                        None => {
+                            eprintln!("Runtime Error: Stack '{}' not found", stack);
+                            None
+                        }
+                    };
+
+                    if let Some(content) = payload {
+                        if let Err(e) = fs::write(path, content) {
+                            eprintln!("Runtime Error: Failed to write file '{}': {}", path, e);
+                        }
+                    } else if mode == "lne" {
+                        eprintln!("Runtime Error: Stack '{}' is empty, cannot write in 'lne' mode", stack);
+                    }
+                }
+                Instruction::FileWriteAt { position, action, path, content } => {
+                    // 解析内容（字面量 / 变量引用）
+                    let value = if content.1 {
+                        match self.get_stack_top(&content.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Warning: Variable '{}' not found, using empty string.",
+                                    content.0
+                                );
+                                String::new()
+                            }
+                        }
+                    } else {
+                        content.0.clone()
+                    };
+
+                    // 读现有文件（不存在就当空文件），记住是否有结尾换行
+                    let existing = fs::read_to_string(path).unwrap_or_default();
+                    let had_trailing_newline = existing.ends_with('\n');
+                    let mut lines: Vec<String> =
+                        existing.lines().map(|s| s.to_string()).collect();
+
+                    match position.as_str() {
+                        "hed" => match action.as_str() {
+                            "rep" => {
+                                if lines.is_empty() {
+                                    lines.push(value);
+                                } else {
+                                    lines[0] = value;
+                                }
+                            }
+                            "nre" => {
+                                lines.insert(0, value);
+                            }
+                            _ => unreachable!(),
+                        },
+                        "tal" => match action.as_str() {
+                            "rep" => {
+                                if lines.is_empty() {
+                                    lines.push(value);
+                                } else {
+                                    let last = lines.len() - 1;
+                                    lines[last] = value;
+                                }
+                            }
+                            "nre" => {
+                                lines.push(value);
+                            }
+                            _ => unreachable!(),
+                        },
+                        _ => eprintln!("Runtime Error: Unknown position '{}'", position),
+                    }
+
+                    // 写回，保留原文件是否以换行结尾的习惯
+                    let mut out = lines.join("\n");
+                    if had_trailing_newline && !lines.is_empty() {
+                        out.push('\n');
+                    }
+                    if let Err(e) = fs::write(path, out) {
+                        eprintln!("Runtime Error: Failed to write file '{}': {}", path, e);
+                    }
+                }
             }
 
             // 执行后检查断点/单步暂停
