@@ -147,6 +147,11 @@ pub enum Instruction {
         path: String,
         content: (String, bool), // (内容, 是否为变量)
     },
+    // --- 共享内存指令 ---
+    ShmCreate { size: String },
+    ShmRead { stack: String },
+    ShmWrite { stack: String },
+    ShmDelete,
 }
 
 // ============================================================

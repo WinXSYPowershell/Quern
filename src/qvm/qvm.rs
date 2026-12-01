@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use crate::instructions::{Instruction, Program, ArithmeticOp, ComparisonOp, DebugConfig};
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, Shutdown};
+use crate::shm_engine;
 
 // ============================================================
 // Host API 基础设施
@@ -1192,7 +1193,27 @@ impl QVM {
                     }
                 }
 
-                                // ============================================================
+                // ============================================================
+                // 共享内存指令执行
+                // ============================================================
+                Instruction::ShmCreate { size } => {
+                    if let Err(e) = shm_engine::shm_create(size) {
+                        eprintln!("Runtime Error: {}", e);
+                    }
+                }
+                Instruction::ShmRead { stack } => {
+                    shm_engine::shm_read(stack, &mut self.stacks);
+                }
+                Instruction::ShmWrite { stack } => {
+                    shm_engine::shm_write(stack, &self.stacks);
+                }
+                Instruction::ShmDelete => {
+                    if let Err(e) = shm_engine::shm_delete() {
+                        eprintln!("Runtime Error: {}", e);
+                    }
+                }
+
+                // ============================================================
                 // File 指令执行
                 // ============================================================
                 Instruction::FileRead { path, stack, mode } => {

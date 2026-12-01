@@ -7,6 +7,7 @@ mod instructions;
 mod qvm;
 mod parser;
 mod gui_engine;
+mod shm_engine;
 
 use qvm::QVM;
 use parser::Parser;

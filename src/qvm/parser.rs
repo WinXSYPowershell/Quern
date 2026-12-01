@@ -110,7 +110,7 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
-        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle")
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm")
     }
 
     /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
@@ -228,6 +228,37 @@ impl Parser {
                 return Err(format!("Invalid file mode: {}. Use 'lne' or 'nle'.", mode));
             }
             Ok(Instruction::FileRead { path, stack: stack_name, mode })
+        }
+    }
+
+        /// 解析 shm 指令
+    fn parse_shm_instruction(&mut self) -> Result<Instruction, String> {
+        let sub = self.next_arg()?;
+        match sub.as_str() {
+            "crt" => {
+                let size = self.next_arg()?;
+                Ok(Instruction::ShmCreate { size })
+            }
+            "rad" => {
+                let stack_ref = self.next_arg()?;
+                let stack = if Self::is_variable(&stack_ref) {
+                    stack_ref[1..stack_ref.len() - 1].to_string()
+                } else {
+                    stack_ref
+                };
+                Ok(Instruction::ShmRead { stack })
+            }
+            "wrt" => {
+                let stack_ref = self.next_arg()?;
+                let stack = if Self::is_variable(&stack_ref) {
+                    stack_ref[1..stack_ref.len() - 1].to_string()
+                } else {
+                    stack_ref
+                };
+                Ok(Instruction::ShmWrite { stack })
+            }
+            "del" => Ok(Instruction::ShmDelete),
+            _ => Err(format!("Unknown shm sub-command: {}", sub)),
         }
     }
 
@@ -462,6 +493,15 @@ impl Parser {
                         .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
                     let instr = self.parse_fle_instruction()
                         .map_err(|e| self.create_error("FileParseError", 1015, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+
+                "shm" => {
+                    self.consume("shm")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_shm_instruction()
+                        .map_err(|e| self.create_error("ShmParseError", 1016, &e).to_string())?;
                     block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
@@ -713,6 +753,13 @@ impl Parser {
                     self.consume("fle").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
                     let instr = self.parse_fle_instruction()
                         .map_err(|e| self.create_error("FileParseError", 1015, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                "shm" => {
+                    self.consume("shm").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_shm_instruction()
+                        .map_err(|e| self.create_error("ShmParseError", 1016, &e))?;
                     instructions.push(instr);
                     instruction_line_numbers.push(current_line);
                 }
