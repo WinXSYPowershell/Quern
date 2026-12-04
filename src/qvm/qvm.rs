@@ -6,6 +6,7 @@ use crate::instructions::{Instruction, Program, ArithmeticOp, ComparisonOp, Debu
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, Shutdown};
 use crate::shm_engine;
+use crate::json_engine;
 
 // ============================================================
 // Host API 基础设施
@@ -1211,6 +1212,36 @@ impl QVM {
                     if let Err(e) = shm_engine::shm_delete() {
                         eprintln!("Runtime Error: {}", e);
                     }
+                }
+                                // ============================================================
+                // JSON 指令执行
+                // ============================================================
+                Instruction::JsonWrite { path, stack } => {
+                    let target = match stack {
+                        Some(s) => Some(s.clone()),
+                        None => {
+                            if self.stacks.len() == 1 {
+                                self.stacks.keys().next().cloned()
+                            } else if self.stacks.is_empty() {
+                                eprintln!("Runtime Error: jsn write — no stacks; create one first.");
+                                None
+                            } else {
+                                let mut names: Vec<_> = self.stacks.keys().cloned().collect();
+                                names.sort();
+                                eprintln!(
+                                    "Runtime Error: jsn write — multiple stacks exist ({}), specify one with 'jsn <file> @stack@'.",
+                                    names.join(", ")
+                                );
+                                None
+                            }
+                        }
+                    };
+                    if let Some(target) = target {
+                        json_engine::json_write(path, &target, &self.stacks);
+                    }
+                }
+                Instruction::JsonRead { path, json_path, stack } => {
+                    json_engine::json_read(path, json_path, stack, &mut self.stacks);
                 }
 
                 // ============================================================

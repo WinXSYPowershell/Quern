@@ -110,7 +110,7 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
-        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm")
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn")
     }
 
     /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
@@ -260,6 +260,36 @@ impl Parser {
             "del" => Ok(Instruction::ShmDelete),
             _ => Err(format!("Unknown shm sub-command: {}", sub)),
         }
+    }
+
+        /// 解析 jsn 指令：写模式或 rad 读模式
+    fn parse_jsn_instruction(&mut self) -> Result<Instruction, String> {
+        let path = self.next_arg()?;
+
+        if self.pos < self.tokens.len() {
+            let next = self.tokens[self.pos].clone();
+
+            if next == "rad" {
+                self.pos += 1;
+                let json_path = self.next_arg()?;
+                let stack_ref = self.next_arg()?;
+                let stack = if Self::is_variable(&stack_ref) {
+                    stack_ref[1..stack_ref.len() - 1].to_string()
+                } else {
+                    stack_ref
+                };
+                return Ok(Instruction::JsonRead { path, json_path, stack });
+            }
+
+            // 写模式下，若紧跟 @xxx@ 则视为显式栈名
+            if Self::is_variable(&next) {
+                self.pos += 1;
+                let stack = next[1..next.len() - 1].to_string();
+                return Ok(Instruction::JsonWrite { path, stack: Some(stack) });
+            }
+        }
+
+        Ok(Instruction::JsonWrite { path, stack: None })
     }
 
     /// 解析函数体块，返回 (指令列表, 行号列表)
@@ -502,6 +532,14 @@ impl Parser {
                         .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
                     let instr = self.parse_shm_instruction()
                         .map_err(|e| self.create_error("ShmParseError", 1016, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+                "jsn" => {
+                    self.consume("jsn")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_jsn_instruction()
+                        .map_err(|e| self.create_error("JsonParseError", 1017, &e).to_string())?;
                     block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
@@ -760,6 +798,13 @@ impl Parser {
                     self.consume("shm").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
                     let instr = self.parse_shm_instruction()
                         .map_err(|e| self.create_error("ShmParseError", 1016, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                "jsn" => {
+                    self.consume("jsn").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_jsn_instruction()
+                        .map_err(|e| self.create_error("JsonParseError", 1017, &e))?;
                     instructions.push(instr);
                     instruction_line_numbers.push(current_line);
                 }

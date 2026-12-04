@@ -152,6 +152,18 @@ pub enum Instruction {
     ShmRead { stack: String },
     ShmWrite { stack: String },
     ShmDelete,
+
+    // --- JSON 文件操作指令 ---
+    JsonWrite {
+        path: String,
+        stack: Option<String>, // None = 自动检测唯一栈
+    },
+    /// jsn <file> rad "<path>" @stack@ — 从 JSON 文件按路径读取值压栈
+    JsonRead {
+        path: String,
+        json_path: String,
+        stack: String,
+    },
 }
 
 // ============================================================
