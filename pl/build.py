@@ -38,7 +38,7 @@ def safe_move(source, destination):
     """
     src_path = Path(source)
     dst_path = Path(destination)
-    
+
     if not src_path.exists():
         print(f"[WARNING] 源文件不存在，跳过移动: {src_path}")
         return
@@ -47,18 +47,46 @@ def safe_move(source, destination):
     print(f"[MOVE] {src_path} -> {dst_path}")
     shutil.move(str(src_path), str(dst_path))
 
-def invoke_build_step(name, func):
+def invoke_build_step(name, func, fatal=True):
     """
-    构建步骤包装器，提供统一的日志输出和异常捕获
+    构建步骤包装器，提供统一的日志输出和异常捕获。
+    fatal=True  -> 失败输出 [FAILED]（会被外层脚本判定为构建失败）
+    fatal=False -> 失败只输出 [WARNING]（可选步骤，失败不阻断发布）
     """
     print(f"\n>> 开始: {name}")
     try:
         func()
         print(f">> 完成: {name}")
     except Exception as e:
-        print(f"[FAILED] {name} : {e}")
-        # 根据需求，这里可以选择是否 sys.exit(1) 中断整个构建
-        # 原 PowerShell 脚本在 catch 后继续执行，这里保持一致
+        if fatal:
+            print(f"[FAILED] {name} : {e}")
+        else:
+            print(f"[WARNING] {name} 失败，已跳过 : {e}")
+
+
+def resolve_cargo_target_dir(root):
+    """
+    cargo 的 target 目录：
+    优先 CARGO_TARGET_DIR，其次 .cargo/config.toml 里的 target-dir，最后 root/target。
+    这些值可能是相对路径，需要相对 root 解析。
+    """
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    cfg = root / ".cargo" / "config.toml"
+    if not configured and cfg.exists():
+        try:
+            for line in cfg.read_text(encoding="utf-8").splitlines():
+                line = line.split("#", 1)[0].strip()
+                if line.startswith("target-dir"):
+                    configured = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+        except Exception as e:
+            print(f"[WARNING] 读取 {cfg} 失败: {e}")
+    if configured:
+        p = Path(configured)
+        if not p.is_absolute():
+            p = (root / p).resolve()
+        return p
+    return root / "target"
 
 def load_config():
     """
@@ -68,7 +96,7 @@ def load_config():
     if not config_path.exists():
         print(f"[ERROR] 找不到配置文件: {config_path}")
         sys.exit(1)
-    
+
     with open(config_path, 'r', encoding='utf-8') as f:
         return json.load(f)
 
@@ -96,7 +124,8 @@ def main():
     # --- Rust 部分 ---
     def build_rust_windows():
         rust_bin = tools['rust']
-        target_dir = root_path / "target" / "release"
+        target_dir = resolve_cargo_target_dir(root_path) / "release"
+        print(f"[INFO] cargo target dir: {target_dir}")
         main_rs = root_path / "src" / "main.rs"
 
         # Build 1: Qvm
@@ -104,11 +133,11 @@ def main():
             (target_dir / "Quern_cargo.exe").unlink()
         for d_file in target_dir.glob("*.d"):
             d_file.unlink()
-            
+
         main_rs.write_text('include!("qvm/main.rs");', encoding='utf-8')
         print(f"[INFO] main.rs 内容: {main_rs.read_text(encoding='utf-8')}")
         print("[INFO] Removed cache files of last build")
-        
+
         run_command([rust_bin, "build", "--release"])
         safe_move(target_dir / "Quern_cargo.exe", template_path / "Windows" / "Qvm.exe")
 
@@ -116,44 +145,59 @@ def main():
         print("[INFO] Switching to Quern Launcher build target...")
         main_rs.write_text('include!("logger/main.rs");', encoding='utf-8')
         print(f"[INFO] main.rs 内容: {main_rs.read_text(encoding='utf-8')}")
-        
+
         if (target_dir / "Quern_cargo.exe").exists():
             (target_dir / "Quern_cargo.exe").unlink()
         for d_file in target_dir.glob("*.d"):
             d_file.unlink()
         print("[INFO] Removed cache files of Qvm")
-        
+
         run_command([rust_bin, "build", "--release"])
         safe_move(target_dir / "Quern_cargo.exe", template_path / "Windows" / "Quern.exe")
 
     def build_rust_linux():
-        target_dir = root_path / "target" / "release"
-        # 转换 Windows 路径到 WSL 路径
-        wsl_target_dir = str(target_dir).replace("\\", "/").replace(":", "")
-        wsl_target_dir = f"/mnt/{wsl_target_dir[0].lower()}{wsl_target_dir[1:]}"
+        target_dir = resolve_cargo_target_dir(root_path) / "release"
+        # 转换 Windows 路径到 WSL 路径，例如 I:\Quern\QuernProj\target\release -> /mnt/i/Quern/QuernProj/target/release
+        win_path = str(target_dir).replace("\\", "/")
+        wsl_target_dir = f"/mnt/{win_path[0].lower()}{win_path[2:]}"
+        print(f"[INFO] wsl cargo target dir: {wsl_target_dir}")
+        main_rs = root_path / "src" / "main.rs"
 
-        # Build 1: Qvm
-        run_command(["wsl", "rm", "-f", f"{wsl_target_dir}/Quern_cargo.exe"])
-        run_command(["wsl", "find", wsl_target_dir, "-name", "*.d", "-delete"])
-        
-        print("[INFO] Building Qvm...")
-        run_command(["wsl", "cargo", "build", "--release"])
-        safe_move(target_dir / "Quern_cargo.exe", template_path / "Windows" / "Qvm.exe")
+        # cargo 装在 ~/.cargo/bin，只有 login shell 才有这个 PATH，
+        # 所以必须用 `bash -lc` 而不是直接 `wsl cargo ...`
+        win_root = str(root_path).replace("\\", "/")
+        wsl_root = f"/mnt/{win_root[0].lower()}{win_root[2:]}"
 
-        # Build 2: Quern
+        def wsl_clean():
+            run_command(["wsl", "bash", "-lc",
+                         f'mkdir -p "{wsl_target_dir}" && rm -f "{wsl_target_dir}/Quern_cargo" '
+                         f'&& find "{wsl_target_dir}" -name "*.d" -delete'])
+
+        def wsl_cargo_build():
+            run_command(["wsl", "bash", "-lc",
+                         f'cd "{wsl_root}" && cargo build --release'])
+
+        # Build 1: Qvm（Linux 产物没有 .exe 后缀）
+        wsl_clean()
+        main_rs.write_text('include!("qvm/main.rs");', encoding='utf-8')
+        print("[INFO] Building Qvm (Linux)...")
+        wsl_cargo_build()
+        safe_move(target_dir / "Quern_cargo", template_path / "Linux" / "Qvm")
+
+        # Build 2: Quern（Launcher）
         print("[INFO] Switching to Quern Launcher build target...")
-        run_command(["wsl", "rm", "-f", f"{wsl_target_dir}/Quern_cargo.exe"])
-        run_command(["wsl", "find", wsl_target_dir, "-name", "*.d", "-delete"])
-        
-        print("[INFO] Building Quern...")
-        run_command(["wsl", "cargo", "build", "--release"])
-        safe_move(target_dir / "Quern_cargo.exe", template_path / "Windows" / "Quern.exe")
+        wsl_clean()
+        main_rs.write_text('include!("logger/main.rs");', encoding='utf-8')
+        print("[INFO] Building Quern Launcher (Linux)...")
+        wsl_cargo_build()
+        safe_move(target_dir / "Quern_cargo", template_path / "Linux" / "Quern")
 
     if targets.get('rust_windows'):
         invoke_build_step("Rust (Windows) Quern Launcher & Qvm", build_rust_windows)
 
     if targets.get('rust_linux'):
-        invoke_build_step("Rust (Linux) Quern Launcher & Qvm", build_rust_linux)
+        # Linux 交叉编译依赖 WSL 环境，失败时只告警，不阻断 Windows 发布
+        invoke_build_step("Rust (Linux) Quern Launcher & Qvm", build_rust_linux, fatal=False)
 
     # --- C++ AOT 部分 ---
     def build_cpp_windows():
@@ -188,8 +232,8 @@ def main():
         env = os.environ.copy()
         env.update({"CGO_ENABLED": "0", "GOOS": "windows", "GOARCH": "amd64"})
         run_command([
-            go_bin, "build", "-trimpath", 
-            "-ldflags=-s -w -buildmode=exe", 
+            go_bin, "build", "-trimpath",
+            "-ldflags=-s -w -buildmode=exe",
             "-o", "Quernc.exe", "."
         ], env=env)
         safe_move("Quernc.exe", template_path / "Windows" / "Quernc.exe")
@@ -198,8 +242,8 @@ def main():
         env = os.environ.copy()
         env.update({"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "amd64"})
         run_command([
-            go_bin, "build", "-trimpath", 
-            "-ldflags=-s -w", 
+            go_bin, "build", "-trimpath",
+            "-ldflags=-s -w",
             "-o", "Quernc-linux", "."
         ], env=env)
         safe_move("Quernc-linux", template_path / "Linux" / "Quernc")
@@ -208,8 +252,8 @@ def main():
         env = os.environ.copy()
         env.update({"CGO_ENABLED": "0", "GOOS": "darwin", "GOARCH": "arm64"})
         run_command([
-            go_bin, "build", "-trimpath", 
-            "-ldflags=-s -w", 
+            go_bin, "build", "-trimpath",
+            "-ldflags=-s -w",
             "-o", "Quernc-macOS-arm64", "."
         ], env=env)
         safe_move("Quernc-macOS-arm64", template_path / "macOS" / "arm64" / "Quernc")
@@ -270,18 +314,18 @@ def main():
     if targets.get('update_linux'):
         invoke_build_step("Updater (Linux)", build_update_linux)
 
-    # --- 修复后的 QVM 重命名逻辑 ---
+    # --- 兼容旧流程的 QVM 重命名逻辑 ---
+    # 注意：build_rust_windows() 已经把 cargo 产物直接移动成 Qvm.exe / Quern.exe 了。
+    # 只有当代 cargo 还输出 Quern_cargo.exe 时，才需要这里的重命名；
+    # 否则会把刚编译出来的 Qvm.exe 删掉、导致打包缺 Qvm.exe。
     os.chdir(root_path)
     old_qvm_path = template_path / "Qvm.exe"
     source_exe_path = template_path / "Quern_cargo.exe"
 
-    if old_qvm_path.exists():
-        print("[INFO] Removing old Qvm.exe...")
-        old_qvm_path.unlink()
-    else:
-        print("[INFO] No old Qvm.exe to remove.")
-
     if source_exe_path.exists():
+        if old_qvm_path.exists():
+            print("[INFO] Removing old Qvm.exe...")
+            old_qvm_path.unlink()
         print("[MOVE] Renaming Quern_cargo.exe -> Qvm.exe")
         try:
             shutil.move(str(source_exe_path), str(old_qvm_path))
@@ -289,7 +333,10 @@ def main():
         except Exception as e:
             print(f"[ERROR] Failed to move/rename Quern_cargo.exe: {e}")
     else:
-        print(f"[WARNING] Quern_cargo.exe not found at {source_exe_path}, skipping Qvm rename.")
+        if old_qvm_path.exists():
+            print("[INFO] Qvm.exe 由构建步骤直接产出，跳过旧的重命名逻辑。")
+        else:
+            print(f"[WARNING] 没有找到 Qvm.exe，也没有 Quern_cargo.exe（{source_exe_path}）。")
 
     # --- 打包与安装程序 ---
     def pack_zip():
