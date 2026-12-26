@@ -110,7 +110,11 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
+<<<<<<< HEAD
         matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp")
+=======
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn")
+>>>>>>> origin/main
     }
 
     /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
@@ -292,6 +296,7 @@ impl Parser {
         Ok(Instruction::JsonWrite { path, stack: None })
     }
 
+<<<<<<< HEAD
     /// 解析 clp 指令
     fn parse_clp_instruction(&mut self) -> Result<Instruction, String> {
         let sub = self.next_arg()?;
@@ -326,6 +331,8 @@ impl Parser {
         }
     }
 
+=======
+>>>>>>> origin/main
     /// 解析函数体块，返回 (指令列表, 行号列表)
     fn parse_block_with_lines(
         &mut self,
@@ -577,6 +584,7 @@ impl Parser {
                     block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
+<<<<<<< HEAD
                 "clp" => {
                     self.consume("clp")
                         .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
@@ -585,6 +593,8 @@ impl Parser {
                     block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
+=======
+>>>>>>> origin/main
                 _ => {
                     return Err(format!("Unknown command in block: {}", cmd));
                 }
@@ -849,6 +859,7 @@ impl Parser {
                         .map_err(|e| self.create_error("JsonParseError", 1017, &e))?;
                     instructions.push(instr);
                     instruction_line_numbers.push(current_line);
+<<<<<<< HEAD
                 }
                 "clp" => {
                     self.consume("clp").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
@@ -856,6 +867,8 @@ impl Parser {
                         .map_err(|e| self.create_error("ClipboardParseError", 1018, &e))?;
                     instructions.push(instr);
                     instruction_line_numbers.push(current_line);
+=======
+>>>>>>> origin/main
                 }
                 _ => {
                     return Err(self.create_error("UnknownCommand", 1000, &cmd));

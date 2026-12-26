@@ -1,0 +1,30 @@
+< [33m2126a48[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m)[m 添加了尾调用优化
+< [33m52d3512[m 添加了剪贴板访问支持
+< [33mdff333d[m 调试器
+< [33m6e52ff2[m FFI系统
+< [33mb5ac99a[m chore:File Changes
+< [33mac6fbc7[m a
+< [33mf5195c0[m chore:File Changes
+< [33mb6b6386[m chore:添加了检查出现的bug的修复计划
+< [33m17e8211[m chore:File Changes
+< [33m40e1ee2[m chore:File Changes
+> [33m13d5090[m[33m ([m[1;33mtag: [m[1;33m4.3.13.0[m[33m, [m[1;33mtag: [m[1;33m4.3.12.0[m[33m, [m[1;33mtag: [m[1;33m4.3.11.0[m[33m, [m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m 修复构建链：补齐 cargo 依赖、修正 target 目录与 WSL 构建、避免误删 Qvm.exe
+> [33m5094fa2[m[33m ([m[1;33mtag: [m[1;33m4.3.9.0[m[33m, [m[1;33mtag: [m[1;33m4.3.10.0[m[33m)[m 添加了json读取支持
+> [33ma8edd89[m[33m ([m[1;33mtag: [m[1;33m4.3.8.0[m[33m)[m 添加了共享内存支持
+> [33m1113558[m[33m ([m[1;33mtag: [m[1;33m4.3.7.0[m[33m)[m 添加了文件操作支持
+> [33mfe22621[m 添加了参数输入支持
+> [33mc41c0f7[m[33m ([m[1;33mtag: [m[1;33m4.3.6.0[m[33m)[m 添加了等待输入支持
+> [33m9c8bed4[m[33m ([m[1;33mtag: [m[1;33m4.3.5.0[m[33m)[m 添加了管道支持
+> [33m35194dd[m[33m ([m[1;33mtag: [m[1;33m4.3.4.0[m[33m)[m 添加了GUI支持
+> [33m9fceaf7[m[33m ([m[1;33mtag: [m[1;33m4.3.3.0[m[33m)[m 添加了环境变量的操作
+> [33md901d1c[m[33m ([m[1;33mtag: [m[1;33m4.3.2.0[m[33m)[m 添加了运行时数据库功能
+> [33m098c34a[m Auto-sync: file changes
+> [33ma9870a8[m[33m ([m[1;33mtag: [m[1;33m4.3.1.0[m[33m)[m 给qvm添加了soket系列指令（不能在translator中调用，只能通过逃生舱使用）
+> [33m6bf4d04[m docs:更新了文档
+> [33maa2d0b2[m docs:更新了文档
+> [33m01ac7ba[m docs:更新了文档
+> [33m3260e0f[m Auto-Sync:File changes
+> [33m2a378dc[m[33m ([m[1;33mtag: [m[1;33m4.3.0.0[m[33m)[m translator可以加载模块
+> [33m41bcac8[m Auto-sync: file changes
+> [33m99db69b[m[33m ([m[1;33mtag: [m[1;33m4.2.17.1[m[33m)[m 修复bug:只要执行到 del 然后紧跟 psh会直接炸
+> [33mf609653[m Auto-sync: file changes

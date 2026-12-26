@@ -164,11 +164,14 @@ pub enum Instruction {
         json_path: String,
         stack: String,
     },
+<<<<<<< HEAD
 
     ClipboardRead { index: usize, stack: String },
     /// clp wrt <src> — 将栈顶 / 字面量写入剪贴板
     /// source: (内容, 是否为变量)
     ClipboardWrite { source: (String, bool) },
+=======
+>>>>>>> origin/main
 }
 
 // ============================================================
