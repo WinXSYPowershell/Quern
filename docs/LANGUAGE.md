@@ -1,3 +1,4 @@
+
 # Quern 语言语法参考
 
 > 本文档介绍 Quern 脚本语言的完整语法与使用方式。
@@ -24,21 +25,32 @@
    - 4.7 [字典操作](#47-字典操作)
    - 4.8 [循环](#48-循环)
    - 4.9 [条件判断](#49-条件判断)
+   - 4.10 [命令行参数 `arg`](#410-命令行参数-arg)
+   - 4.11 [标准输入 `pip`](#411-标准输入-pip)
+   - 4.12 [交互输入 `inp`](#412-交互输入-inp)
+   - 4.13 [文件操作 `fle`](#413-文件操作-fle)
+   - 4.14 [共享内存 `shm`](#414-共享内存-shm)
+   - 4.15 [JSON 读写 `jsn`](#415-json-读写-jsn)
+   - 4.16 [剪贴板 `clp`](#416-剪贴板-clp)
+   - 4.17 [GUI `gui crt wdw`](#417-gui-gui-crt-wdw)
+   - 4.18 [TCP Socket `skt/snd/rcv/cls`](#418-tcp-socket-sktsndrcvcls)
+   - 4.19 [宿主调用 `hcl`](#419-宿主调用-hcl)
 5. [变量引用 `@name@`](#5-变量引用-name)
 6. [VmCode 逃生舱](#6-vmcode-逃生舱)
 7. [字节码指令参考](#7-字节码指令参考)
-8. [完整示例](#8-完整示例)
+8. [调试与程序参数](#8-调试与程序参数)
+9. [完整示例](#9-完整示例)
 
 ---
 
 ## 1. 概述
 
-Quern 是**栈式**脚本语言。每个变量本质上是一个“栈”，变量定义就是向栈中压入初始值，变量读取就是读取栈顶。这与传统的基于寄存器的语言不同，理解这一点对掌握 Quern 至关重要。
+Quern 是**栈式**脚本语言。每个变量本质上是一个"栈"，变量定义就是向栈中压入初始值，变量读取就是读取栈顶。这与传统的基于寄存器的语言不同，理解这一点对掌握 Quern 至关重要。
 
 Quern 的执行模型有两种：
 
-- **解释执行**：`Qvm` 直接解释执行字节码（`.qb`）。
-- **AOT 编译**：`QuernBuild` 将字节码翻译为 C 源码，再由 clang 编译为原生可执行文件。
+- **解释执行**：`Qvm` 直接解释执行字节码（`.qb`）。**完整支持本章所有语法**。
+- **AOT 编译**：`QuernBuild` 将字节码翻译为 C 源码，再由 clang 编译为原生可执行文件。**目前仅支持基础语法子集**（变量、输出、控制流、函数、类），`arg`/`pip`/`inp`/`fle`/`shm`/`jsn`/`clp`/`gui`/`skt`/`snd`/`rcv`/`cls`/`hcl` 等扩展指令仅在 Qvm 中可用。
 
 ---
 
@@ -76,6 +88,8 @@ Import "ModuleName"
 ```
 
 导入外部 `.q` 模块。模块文件需要位于可搜索路径中。
+
+> 当前实现是占位符：Go 前端仅打印 `[Info] Importing ...`，不执行任何模块加载。真正的模块复用请使用 QLM 安装 `.js` Mod，或在 Mod 文件中使用 `Include`。
 
 ---
 
@@ -121,7 +135,7 @@ Class "ClassName" {
 Template "ClassName"
 ```
 
-`Template` 会将类中定义的成员“展开”到当前位置。
+`Template` 会将类中定义的成员"展开"到当前位置。
 
 ---
 
@@ -422,9 +436,279 @@ If (a = 1) {
 
 ---
 
+### 4.10 命令行参数 `arg`
+
+把 `--` 之后传给程序的参数逐个压入指定栈。
+
+```quern
+arg @args@
+```
+
+调用方式：
+
+```bash
+Qvm --Run app.qb -- foo bar baz
+```
+
+示例：
+
+```quern
+Function Main(Main) {
+    arg @args@
+    Console.Info(@args@)        输出 foo
+    Console.Info("@args@")      输出 foo
+}
+```
+
+- 未提供参数时向 stderr 输出 `Warning: No program arguments provided (use '--' to separate program args)`。
+- 仅 Qvm 支持；`QuernBuild` AOT 产物不支持。
+
+---
+
+### 4.11 标准输入 `pip`
+
+从 stdin 读取内容并压入栈。
+
+```quern
+pip all  @lines@      按行分割，每行一帧压栈
+pip type @text@       整个 stdin 作为单个字符串压栈
+```
+
+示例：
+
+```bash
+echo -e "a\nb\nc" | Qvm --Run app.qb
+```
+
+```quern
+Function Main(Main) {
+    pip all @lines@
+    Console.Info(@lines@)   输出 a
+}
+```
+
+---
+
+### 4.12 交互输入 `inp`
+
+打印提示（不换行），等待用户输入一行，压入指定栈。
+
+```quern
+inp "请输入姓名：" @name@
+inp @customPrompt@ @answer@
+```
+
+示例：
+
+```quern
+Function Main(Main) {
+    inp "Name: " @name@
+    Console.Info(Hello, @name@)
+}
+```
+
+---
+
+### 4.13 文件操作 `fle`
+
+ 模式  语法  说明 
+--------------------
+ 读（整体）  `fle "path" @stack@ lne`  整个文件读成字符串；`\n` 转义为 `\\n` 
+ 读（按行）  `fle "path" @stack@ nle`  按行分割，每行一帧压栈 
+ 写（整体）  `fle wrt @stack@ "path" lne`  写栈顶（`\\n` 还原为换行） 
+ 写（按行）  `fle wrt @stack@ "path" nle`  栈内每行以 `\n` 连接并追加结尾换行 
+ 头替换  `fle wrt hed rep "path" <content>`  替换第一行 
+ 头插入  `fle wrt hed nre "path" <content>`  在第一行前插入 
+ 尾替换  `fle wrt tal rep "path" <content>`  替换最后一行 
+ 尾追加  `fle wrt tal nre "path" <content>`  在末尾追加一行 
+
+`<content>` 可为字面字符串或 `@var@`。
+
+示例：
+
+```quern
+Function Main(Main) {
+    fle "in.txt" @data@ lne
+    Console.Info(@data@)
+
+    fle wrt tal nre "out.log" "appended line"
+}
+```
+
+---
+
+### 4.14 共享内存 `shm`
+
+ 指令  说明 
+--------
+ `shm crt <size>`  创建共享内存；`<size>` 支持 `1024` / `64kb` / `1mb` / `2gb` 
+ `shm rad @stack@`  读取内容压入栈顶 
+ `shm wrt @stack@`  把栈顶写入共享内存（`u32 LE` 长度前缀 + 内容） 
+ `shm del`  删除共享内存 
+
+示例：
+
+```quern
+Function Main(Main) {
+    shm crt 1mb
+    Data.Var msg = "Hello Shared Memory"
+    shm wrt @msg@
+    shm rad @msg2@
+    Console.Info(@msg2@)
+    shm del
+}
+```
+
+---
+
+### 4.15 JSON 读写 `jsn`
+
+ 模式  语法 
+------------
+ 写（自动识别栈）  `jsn out.json` 
+ 写（指定栈）  `jsn out.json @stack@` 
+ 读（按路径）  `jsn out.json rad "<path>" @stack@` 
+
+**写模式**下栈底的条目格式（栈底 → 栈顶）：
+
+| 前缀 | 含义 |
+|------|------|
+| `list:<name>` | 开始/累积一个 JSON 对象 |
+| `string:<k>:<v>` | 字符串字段 |
+| `bool:<k>:<true\|false>` | 布尔字段 |
+| `num:<k>:<n>` | 数字字段 |
+| `null:<k>` | null 字段 |
+
+**读模式**路径支持对象键与数组下标：
+
+```quern
+Function Main(Main) {
+    Data.Var s = myStack
+    psh s "list:main"
+    psh s "string:name:Quern"
+    psh s "num:version:2"
+    psh s "bool:stable:true"
+    jsn out.json @s@
+
+    jsn out.json rad "main/name" @name@
+    Console.Info(@name@)     输出 Quern
+}
+```
+
+---
+
+### 4.16 剪贴板 `clp`
+
+ 指令  语法 
+--------
+ 读  `clp itm 1 @stack@`  读取剪贴板文本压入栈（仅支持索引 `1`） 
+ 写（变量）  `clp wrt @stack@` 
+ 写（字面量）  `clp wrt "字面量"` 
+
+示例：
+
+```quern
+Function Main(Main) {
+    clp wrt "Copied from Quern"
+    clp itm 1 @got@
+    Console.Info(@got@)   输出 Copied from Quern
+}
+```
+
+---
+
+### 4.17 GUI `gui crt wdw`
+
+在 VM 执行时打开原生 egui 窗口，阻塞至关闭；关闭后控件状态自动写回栈。
+
+```quern
+gui crt wdw {
+    tit  "窗口标题"
+    lbl  "标签文本"
+    btn  "按钮文本"  @var_name@
+    txt  "占位文本" @input_var@
+}
+```
+
+ 控件  参数 1  参数 2  行为 
+------------------------------
+ `tit`  标题字符串  —  窗口标题 
+ `lbl`  标签文本  —  静态文本 
+ `btn`  按钮文本  `@var@`  点击后向该栈压 `"1"`，否则 `"0"` 
+ `txt`  占位文本  `@var@`  关闭时把当前输入值压入该栈 
+
+示例：
+
+```quern
+Function Main(Main) {
+    gui crt wdw {
+        tit "登录"
+        lbl "请输入用户名"
+        txt "输入文字" @user@
+        btn "提交" @clicked@
+    }
+    Console.Info(@clicked@)
+    Console.Info(@user@)
+}
+```
+
+ 仅 Qvm 支持；AOT 后端尚未实现 GUI 代码生成。
+
+---
+
+### 4.18 TCP Socket `skt/snd/rcv/cls`
+
+```quern
+skt @stack@ tcp <address> <port>     建立连接，句柄字符串（conn_1）压栈
+snd @stack@                          发送栈顶数据（栈中顺序 [..., conn_id, data]）
+rcv @stack@                          接收数据（弹 conn_id 后压回 conn_id + 数据）
+cls @stack@                          弹出 conn_id 并关闭
+```
+
+示例：
+
+```quern
+Function Main(Main) {
+    Data.Var s = ""
+    skt @s@ tcp 127.0.0.1 8080
+    Data.Var msg = "ping\n"
+    snd @s@         栈: [conn_1, "ping\n"]
+    rcv @s@         栈: [conn_1, "pong\n", ...]
+    Console.Info(@s@)
+    cls @s@
+}
+```
+
+- 仅支持 `tcp`（大小写不敏感）。
+- 接收缓冲 4096 字节，单次 `rcv`。
+
+---
+
+### 4.19 宿主调用 `hcl`
+
+调用 Rust VM 中注册的宿主函数，或直接使用内置 `Env` / `Database` 模块。
+
+```quern
+hcl Env.get PATH
+hcl Env.list
+hcl Database.connect mydb
+hcl Database.create_table users id,name,age
+hcl Database.insert users id=1,name=Alice,age=30
+hcl Database.query users * "age>25"
+hcl Math.add 3 4         需宿主通过 qvm_register_function 注册
+```
+
+- 参数按空格切分；遇到下一个关键字或 `}` 停止收集。
+- 结果以 `[HostCall: Module.Func] <result>` 打印到 stdout；错误打到 stderr。
+- 未注册的 `Module.Func` 返回 `Host function not registered: Module.Func`。
+
+详见 `API_REFERENCE.md` 第 7 节。
+
+---
+
 ## 5. 变量引用 `@name@`
 
-`@name@` 是 Quern 中读取“栈顶值”的核心语法，可用于多种上下文：
+`@name@` 是 Quern 中读取"栈顶值"的核心语法，可用于多种上下文：
 
 ### 5.1 字符串插值
 
@@ -481,7 +765,7 @@ out "hello"
 
 ## 7. 字节码指令参考
 
-Quern 编译器输出的字节码使用以下指令：
+### 7.1 基础指令（Qvm + QuernBuild 均支持）
 
 | 指令 | 语法 | 说明 |
 |------|------|------|
@@ -495,6 +779,21 @@ Quern 编译器输出的字节码使用以下指令：
 | `fnc` | `fnc name { ... }` | 定义函数 |
 | `cal` | `cal name` | 调用函数 `name` |
 | `jmp` | `jmp left right op cal target` | 若 `left op right` 成立则调用 `target` |
+
+### 7.2 扩展指令（仅 Qvm）
+
+| 指令 | 语法 | 说明 |
+|------|------|------|
+| `arg` | `arg @stack@` | 把 `--` 之后的程序参数逐项压栈 |
+| `pip` | `pip <all\|type> <stack>` | 从 stdin 读取并压栈 |
+| `inp` | `inp <prompt\|@var@> <stack>` | 打印提示并读一行压栈 |
+| `fle` | 多种（读/写/头尾操作） | 文件操作，见 §4.13 |
+| `shm` | `shm <crt\|rad\|wrt\|del> ...` | 共享内存，见 §4.14 |
+| `jsn` | `jsn <file> [@s@ \| rad "<path>" @s@]` | JSON 读写，见 §4.15 |
+| `clp` | `clp <itm\|wrt> ...` | 剪贴板，见 §4.16 |
+| `gui` | `gui crt wdw { ... }` | GUI 窗口，见 §4.17 |
+| `skt` / `snd` / `rcv` / `cls` | `skt @s@ tcp <addr> <port>` 等 | TCP Socket，见 §4.18 |
+| `hcl` | `hcl <Module>.<Func> [args...]` | 宿主函数调用，见 §4.19 |
 
 **操作数类型：**
 
@@ -520,7 +819,42 @@ jmp @x@ 10 > cal BigNumber
 
 ---
 
-## 8. 完整示例
+## 8. 调试与程序参数
+
+### 8.1 Qvm 调试选项
+
+| 选项 | 说明 |
+|------|------|
+| `--debug` | 每条指令执行前打印全部栈状态 |
+| `--BreakPoint <line>` | 设置断点行号（可重复），命中后暂停等待 Enter |
+| `--Step` | 单步执行：每条指令执行后暂停 |
+| `--PrintStack <name>` | 启动时打印指定栈的完整内容 |
+
+示例：
+
+```bash
+Qvm --debug --BreakPoint 12 --Run app.qb
+Qvm --Step --PrintStack myStack --Run app.qb
+```
+
+### 8.2 程序参数
+
+`--` 之后的所有参数作为程序参数传给脚本，由 `arg` 指令读取：
+
+```bash
+Qvm --Run app.qb -- input.txt verbose
+```
+
+```quern
+Function Main(Main) {
+    arg @args@
+    Console.Info("First arg: @args@")
+}
+```
+
+---
+
+## 9. 完整示例
 
 ### 示例 1：Hello World
 
@@ -630,6 +964,48 @@ Function "Main"(Main) {
 }
 ```
 
+### 示例 9：文件 + JSON + 参数
+
+```quern
+Function "Main"(Main) {
+    arg @files@
+    fle "config.json" @cfg@ lne
+    jsn "config.json" rad "app/name" @name@
+    Console.Info("Loaded config for: @name@");
+}
+```
+
+### 示例 10：GUI + 剪贴板
+
+```quern
+Function "Main"(Main) {
+    gui crt wdw {
+        tit "Quern 输入示例"
+        lbl "请粘贴内容到输入框"
+        txt "在此输入" @input@
+        btn "复制到剪贴板" @clicked@
+    }
+    If (@clicked@ = 1) {
+        clp wrt @input@
+        Console.Info("内容已复制");
+    }
+}
+```
+
+### 示例 11：TCP 客户端
+
+```quern
+Function "Main"(Main) {
+    Data.Var s = ""
+    skt @s@ tcp 127.0.0.1 9000
+    Data.Var msg = "hello server\n"
+    snd @s@
+    rcv @s@
+    Console.Info("Echo: @s@")
+    cls @s@
+}
+```
+
 ---
 
 ## 附录：工具链命令速查
@@ -640,6 +1016,9 @@ Function "Main"(Main) {
 | `Qvm --Run script.qb` | 直接运行字节码 |
 | `Qvm --Check --Run script.qb` | 仅做语法检查 |
 | `Qvm --Verbose --Run script.qb` | 详细错误报告 |
+| `Qvm --debug --BreakPoint 12 --Run script.qb` | 调试器断点 |
+| `Qvm --Step --Run script.qb` | 单步执行 |
+| `Qvm --Run script.qb -- arg1 arg2` | 传入程序参数 |
 | `QuernBuild script.qb --ClangOFAST` | AOT 编译为原生可执行文件 |
 | `QuernBuild script.qb --ClangOSize` | AOT 编译并优化体积 |
 
