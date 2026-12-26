@@ -8,7 +8,7 @@ pub enum ComparisonOp {
     NotEqual,   // !=
     LessThan,   // <
     GreaterThan,// >
-    LessEqual,  // =< 
+    LessEqual,  // =<
     GreaterEqual,// >=
 }
 
@@ -46,12 +46,30 @@ impl ArithmeticOp {
     }
 }
 
+// ============================================================
+// GUI 控件类型
+// ============================================================
+
+#[derive(Debug, Clone)]
+pub enum GuiWidget {
+    /// 标签控件：显示纯文本
+    Label { text: String },
+    /// 按钮控件：点击后状态存入变量
+    Button { label: String, var_name: String },
+    /// 文本输入控件：用户输入内容存入变量
+    TextInput { placeholder: String, var_name: String },
+}
+
+// ============================================================
+// QB 指令枚举
+// ============================================================
+
 #[derive(Debug, Clone)]
 pub enum Instruction {
     CreateStack(String),
-    Push(String, (String, bool)), 
+    Push(String, (String, bool)),
     Pop(String),
-    Out((String, bool)), 
+    Out((String, bool)),
     PrintNewLine,
     DeleteStack(String),
     CallFunction(String),
@@ -60,18 +78,97 @@ pub enum Instruction {
         operator: ArithmeticOp,
         value: String,
     },
-    ConditionalJump { 
+    ConditionalJump {
         left_stack: (String, bool),   // (名称, 是否为变量)
         right_stack: (String, bool),  // (名称, 是否为变量)
-        op: ComparisonOp, 
+        op: ComparisonOp,
         target_func: String,
     },
-    // --- Host API: host_call <Module>.<Func> <Args...> ---
+    // --- 命令行参数识别：arg <stack> 将程序参数压入指定栈 ---
+    Arg(String),
+    // --- Host API: hcl <Module>.<Func> <Args...> ---
     HostCall {
         module: String,
         func: String,
         args: Vec<String>,
     },
+    // --- Socket 网络指令 ---
+    Socket {
+        stack: String,
+        protocol: String,
+        address: String,
+        port: u16,
+    },
+    Send {
+        stack: String,
+    },
+    Receive {
+        stack: String,
+    },
+    Close {
+        stack: String,
+    },
+    // --- GUI 指令：在 QB 脚本内创建 GUI 窗口 ---
+    GuiCreate {
+        title: String,
+        widgets: Vec<GuiWidget>,
+    },
+    // --- 管道指令：从 stdin 读取内容并压入栈 ---
+    /// source: "all" 表示按行读取所有 stdin 内容，"type" 表示将整个 stdin 作为一段文本
+    Pipe {
+        source: String,
+        stack: String,
+    },
+    // --- 等待用户输入指令 ---
+    /// prompt_source: (提示内容, 是否为变量引用) — 若为变量引用则从对应栈获取提示文本
+    /// stack: 目标栈名，用户输入的内容将压入此栈
+    Input {
+        prompt_source: (String, bool),
+        stack: String,
+    },
+    // --- 文件操作指令 ---
+    /// 文件读取：fle "path" @stack@ mode
+    /// mode: "lne" 整个文件读成一个字符串（\n 转义为 \\n），"nle" 按行分割每行一帧
+    FileRead {
+        path: String,
+        stack: String,
+        mode: String,
+    },
+    /// 栈内容写回文件：fle wrt @stack@ "path" mode
+    FileWrite {
+        stack: String,
+        path: String,
+        mode: String,
+    },
+    /// 文件头部/尾部操作：fle wrt hed/tal rep/nre "path" <content>
+    FileWriteAt {
+        position: String,        // "hed" | "tal"
+        action: String,          // "rep" | "nre"
+        path: String,
+        content: (String, bool), // (内容, 是否为变量)
+    },
+    // --- 共享内存指令 ---
+    ShmCreate { size: String },
+    ShmRead { stack: String },
+    ShmWrite { stack: String },
+    ShmDelete,
+
+    // --- JSON 文件操作指令 ---
+    JsonWrite {
+        path: String,
+        stack: Option<String>, // None = 自动检测唯一栈
+    },
+    /// jsn <file> rad "<path>" @stack@ — 从 JSON 文件按路径读取值压栈
+    JsonRead {
+        path: String,
+        json_path: String,
+        stack: String,
+    },
+
+    ClipboardRead { index: usize, stack: String },
+    /// clp wrt <src> — 将栈顶 / 字面量写入剪贴板
+    /// source: (内容, 是否为变量)
+    ClipboardWrite { source: (String, bool) },
 }
 
 // ============================================================

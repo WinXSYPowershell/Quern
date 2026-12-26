@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use crate::errors::SyntaxError;
-use crate::instructions::{Instruction, Program, ArithmeticOp, ComparisonOp};
+use crate::instructions::{Instruction, Program, ArithmeticOp, ComparisonOp, GuiWidget};
 
 // --- Parser Implementation ---
 
@@ -24,6 +24,13 @@ impl Parser {
 
         for (line_idx, line) in input.lines().enumerate() {
             let line_num = line_idx + 1;
+            
+            // Skip comment lines (lines starting with //)
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            
             let mut current_token = String::new();
             let mut in_quotes = false;
 
@@ -103,7 +110,220 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
-        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "host_call")
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp")
+    }
+
+    /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
+    /// 返回 (标题, 控件列表)
+    fn parse_gui_block(&mut self) -> Result<(String, Vec<GuiWidget>), String> {
+        let mut title = String::from("Quern Window");
+        let mut widgets = Vec::new();
+
+        while self.pos < self.tokens.len() {
+            let cmd = self.tokens[self.pos].clone();
+            let _current_line = self.line_map[self.pos];
+
+            if cmd == "}" {
+                self.pos += 1;
+                return Ok((title, widgets));
+            }
+
+            match cmd.as_str() {
+                "tit" => {
+                    self.consume("tit")?;
+                    let title_val = self.next_arg()?;
+                    title = title_val;
+                }
+                "lbl" => {
+                    self.consume("lbl")?;
+                    let text = self.next_arg()?;
+                    widgets.push(GuiWidget::Label { text });
+                }
+                "btn" => {
+                    self.consume("btn")?;
+                    let label = self.next_arg()?;
+                    let var_ref = self.next_arg()?;
+                    // 提取变量名: @var@ -> var
+                    let var_name = if Self::is_variable(&var_ref) {
+                        var_ref[1..var_ref.len()-1].to_string()
+                    } else {
+                        var_ref
+                    };
+                    widgets.push(GuiWidget::Button { label, var_name });
+                }
+                "txt" => {
+                    self.consume("txt")?;
+                    let placeholder = self.next_arg()?;
+                    let var_ref = self.next_arg()?;
+                    let var_name = if Self::is_variable(&var_ref) {
+                        var_ref[1..var_ref.len()-1].to_string()
+                    } else {
+                        var_ref
+                    };
+                    widgets.push(GuiWidget::TextInput { placeholder, var_name });
+                }
+                _ => {
+                    return Err(format!("Unknown GUI command: {}", cmd));
+                }
+            }
+        }
+
+        Err("Unmatched braces in GUI block: expected '}'".to_string())
+    }
+
+    /// 解析 fle 指令，返回 FileRead / FileWrite / FileWriteAt
+    fn parse_fle_instruction(&mut self) -> Result<Instruction, String> {
+        let first = self.next_arg()?;
+
+        if first == "wrt" {
+            // 预读第二个 token 判断是"栈写"还是"头部/尾部操作"
+            if self.pos >= self.tokens.len() {
+                return Err("Unexpected end of input after 'wrt'".to_string());
+            }
+            let second = self.tokens[self.pos].clone();
+
+            if second == "hed" || second == "tal" {
+                let position = self.next_arg()?;              // hed / tal
+                let action = self.next_arg()?;                // rep / nre
+                if action != "rep" && action != "nre" {
+                    return Err(format!("Invalid file action: {}. Use 'rep' or 'nre'.", action));
+                }
+                let path = self.next_arg()?;
+                let content_token = self.next_arg()?;
+                let content_is_var = Self::is_variable(&content_token);
+                let content = if content_is_var {
+                    content_token[1..content_token.len() - 1].to_string()
+                } else {
+                    content_token
+                };
+                Ok(Instruction::FileWriteAt {
+                    position,
+                    action,
+                    path,
+                    content: (content, content_is_var),
+                })
+            } else if Self::is_variable(&second) {
+                let stack_ref = self.next_arg()?;             // @stack@
+                let stack_name = stack_ref[1..stack_ref.len() - 1].to_string();
+                let path = self.next_arg()?;
+                let mode = self.next_arg()?;
+                if mode != "lne" && mode != "nle" {
+                    return Err(format!("Invalid file mode: {}. Use 'lne' or 'nle'.", mode));
+                }
+                Ok(Instruction::FileWrite { stack: stack_name, path, mode })
+            } else {
+                Err(format!("Invalid file write target: {}", second))
+            }
+        } else {
+            // 读模式：fle "path" @stack@ mode
+            let path = first;
+            let stack_ref = self.next_arg()?;
+            let stack_name = if Self::is_variable(&stack_ref) {
+                stack_ref[1..stack_ref.len() - 1].to_string()
+            } else {
+                stack_ref
+            };
+            let mode = self.next_arg()?;
+            if mode != "lne" && mode != "nle" {
+                return Err(format!("Invalid file mode: {}. Use 'lne' or 'nle'.", mode));
+            }
+            Ok(Instruction::FileRead { path, stack: stack_name, mode })
+        }
+    }
+
+        /// 解析 shm 指令
+    fn parse_shm_instruction(&mut self) -> Result<Instruction, String> {
+        let sub = self.next_arg()?;
+        match sub.as_str() {
+            "crt" => {
+                let size = self.next_arg()?;
+                Ok(Instruction::ShmCreate { size })
+            }
+            "rad" => {
+                let stack_ref = self.next_arg()?;
+                let stack = if Self::is_variable(&stack_ref) {
+                    stack_ref[1..stack_ref.len() - 1].to_string()
+                } else {
+                    stack_ref
+                };
+                Ok(Instruction::ShmRead { stack })
+            }
+            "wrt" => {
+                let stack_ref = self.next_arg()?;
+                let stack = if Self::is_variable(&stack_ref) {
+                    stack_ref[1..stack_ref.len() - 1].to_string()
+                } else {
+                    stack_ref
+                };
+                Ok(Instruction::ShmWrite { stack })
+            }
+            "del" => Ok(Instruction::ShmDelete),
+            _ => Err(format!("Unknown shm sub-command: {}", sub)),
+        }
+    }
+
+        /// 解析 jsn 指令：写模式或 rad 读模式
+    fn parse_jsn_instruction(&mut self) -> Result<Instruction, String> {
+        let path = self.next_arg()?;
+
+        if self.pos < self.tokens.len() {
+            let next = self.tokens[self.pos].clone();
+
+            if next == "rad" {
+                self.pos += 1;
+                let json_path = self.next_arg()?;
+                let stack_ref = self.next_arg()?;
+                let stack = if Self::is_variable(&stack_ref) {
+                    stack_ref[1..stack_ref.len() - 1].to_string()
+                } else {
+                    stack_ref
+                };
+                return Ok(Instruction::JsonRead { path, json_path, stack });
+            }
+
+            // 写模式下，若紧跟 @xxx@ 则视为显式栈名
+            if Self::is_variable(&next) {
+                self.pos += 1;
+                let stack = next[1..next.len() - 1].to_string();
+                return Ok(Instruction::JsonWrite { path, stack: Some(stack) });
+            }
+        }
+
+        Ok(Instruction::JsonWrite { path, stack: None })
+    }
+
+    /// 解析 clp 指令
+    fn parse_clp_instruction(&mut self) -> Result<Instruction, String> {
+        let sub = self.next_arg()?;
+        match sub.as_str() {
+            "itm" => {
+                let idx_token = self.next_arg()?;
+                let index: usize = idx_token.parse().map_err(|_| {
+                    format!(
+                        "Invalid clipboard index: {} (expected a positive integer)",
+                        idx_token
+                    )
+                })?;
+                let stack_ref = self.next_arg()?;
+                let stack = if Self::is_variable(&stack_ref) {
+                    stack_ref[1..stack_ref.len() - 1].to_string()
+                } else {
+                    stack_ref
+                };
+                Ok(Instruction::ClipboardRead { index, stack })
+            }
+            "wrt" => {
+                let src_token = self.next_arg()?;
+                let is_var = Self::is_variable(&src_token);
+                let content = if is_var {
+                    src_token[1..src_token.len() - 1].to_string()
+                } else {
+                    src_token.trim_matches('"').to_string()
+                };
+                Ok(Instruction::ClipboardWrite { source: (content, is_var) })
+            }
+            _ => Err(format!("Unknown clp sub-command: {}", sub)),
+        }
     }
 
     /// 解析函数体块，返回 (指令列表, 行号列表)
@@ -235,13 +455,13 @@ impl Parser {
                     });
                     block_line_numbers.push(current_line);
                 }
-                "host_call" => {
-                    self.consume("host_call").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                "hcl" => {
+                    self.consume("hcl").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
                     let module_func = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
 
                     let parts: Vec<&str> = module_func.splitn(2, '.').collect();
                     if parts.len() != 2 {
-                        return Err(format!("Invalid host_call syntax: {}", module_func));
+                        return Err(format!("Invalid hcl syntax: {}", module_func));
                     }
                     let module = parts[0].to_string();
                     let func = parts[1].to_string();
@@ -256,6 +476,113 @@ impl Parser {
                     }
 
                     block_instrs.push(Instruction::HostCall { module, func, args });
+                    block_line_numbers.push(current_line);
+                }
+                "skt" => {
+                    self.consume("skt").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let stack_ref = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    let protocol = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    let address = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    let port_str = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    let port: u16 = port_str.parse().map_err(|_| {
+                        self.create_error("InvalidPortNumber", 1009, &port_str).to_string()
+                    })?;
+                    block_instrs.push(Instruction::Socket {
+                        stack: stack_ref,
+                        protocol,
+                        address,
+                        port,
+                    });
+                    block_line_numbers.push(current_line);
+                }
+                "snd" => {
+                    self.consume("snd").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    block_instrs.push(Instruction::Send { stack });
+                    block_line_numbers.push(current_line);
+                }
+                "rcv" => {
+                    self.consume("rcv").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    block_instrs.push(Instruction::Receive { stack });
+                    block_line_numbers.push(current_line);
+                }
+                "cls" => {
+                    self.consume("cls").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    block_instrs.push(Instruction::Close { stack });
+                    block_line_numbers.push(current_line);
+                }
+                "pip" => {
+                    self.consume("pip").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let source = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    block_instrs.push(Instruction::Pipe { source, stack });
+                    block_line_numbers.push(current_line);
+                }
+                // === inp 指令解析（函数体内） ===
+                "inp" => {
+                    self.consume("inp").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    // 读取提示源：@变量@ 或 "字面量字符串"
+                    let prompt_token = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    let prompt_is_var = Self::is_variable(&prompt_token);
+                    let prompt_content = if prompt_is_var {
+                        prompt_token[1..prompt_token.len()-1].to_string()
+                    } else {
+                        // 去掉引号
+                        prompt_token.trim_matches('"').to_string()
+                    };
+                    // 读取目标栈名
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    block_instrs.push(Instruction::Input {
+                        prompt_source: (prompt_content, prompt_is_var),
+                        stack,
+                    });
+                    block_line_numbers.push(current_line);
+                }
+                "arg" => {
+                    self.consume("arg").map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let stack_ref = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd).to_string())?;
+                    // 去除 @ 变量包裹符，获取纯栈名
+                    let stack_name = if Self::is_variable(&stack_ref) {
+                        stack_ref[1..stack_ref.len()-1].to_string()
+                    } else {
+                        stack_ref
+                    };
+                    block_instrs.push(Instruction::Arg(stack_name));
+                    block_line_numbers.push(current_line);
+                }
+                "fle" => {
+                    self.consume("fle")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_fle_instruction()
+                        .map_err(|e| self.create_error("FileParseError", 1015, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+
+                "shm" => {
+                    self.consume("shm")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_shm_instruction()
+                        .map_err(|e| self.create_error("ShmParseError", 1016, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+                "jsn" => {
+                    self.consume("jsn")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_jsn_instruction()
+                        .map_err(|e| self.create_error("JsonParseError", 1017, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+                "clp" => {
+                    self.consume("clp")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_clp_instruction()
+                        .map_err(|e| self.create_error("ClipboardParseError", 1018, &e).to_string())?;
+                    block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
                 _ => {
@@ -278,6 +605,22 @@ impl Parser {
             let current_line = self.line_map[self.pos];
 
             match cmd.as_str() {
+                // ============================================================
+                // GUI 指令：gui crt wdw{ ... }
+                // ============================================================
+                "gui" => {
+                    self.consume("gui").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    self.consume("crt").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let wdw_name = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    // wdw_name 应该是 "wdw"，但可以扩展支持多个窗口名
+                    if wdw_name != "wdw" {
+                        return Err(self.create_error("ExpectedWdwKeyword", 1010, &wdw_name));
+                    }
+                    self.expect("{").map_err(|_| self.create_error("MissingBrace", 1004, &cmd))?;
+                    let (title, widgets) = self.parse_gui_block().map_err(|e| self.create_error("GuiBlockParseError", 1011, &e))?;
+                    instructions.push(Instruction::GuiCreate { title, widgets });
+                    instruction_line_numbers.push(current_line);
+                }
                 "crt" => {
                     self.consume("crt").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
                     let name = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
@@ -388,8 +731,8 @@ impl Parser {
                     });
                     instruction_line_numbers.push(current_line);
                 }
-                "host_call" => {
-                    self.consume("host_call").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                "hcl" => {
+                    self.consume("hcl").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
                     let module_func = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
 
                     let parts: Vec<&str> = module_func.splitn(2, '.').collect();
@@ -409,6 +752,109 @@ impl Parser {
                     }
 
                     instructions.push(Instruction::HostCall { module, func, args });
+                    instruction_line_numbers.push(current_line);
+                }
+                "skt" => {
+                    self.consume("skt").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let stack_ref = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    let protocol = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    let address = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    let port_str = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    let port: u16 = port_str.parse().map_err(|_| {
+                        self.create_error("InvalidPortNumber", 1009, &port_str)
+                    })?;
+                    instructions.push(Instruction::Socket {
+                        stack: stack_ref,
+                        protocol,
+                        address,
+                        port,
+                    });
+                    instruction_line_numbers.push(current_line);
+                }
+                "snd" => {
+                    self.consume("snd").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    instructions.push(Instruction::Send { stack });
+                    instruction_line_numbers.push(current_line);
+                }
+                "rcv" => {
+                    self.consume("rcv").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    instructions.push(Instruction::Receive { stack });
+                    instruction_line_numbers.push(current_line);
+                }
+                "cls" => {
+                    self.consume("cls").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    instructions.push(Instruction::Close { stack });
+                    instruction_line_numbers.push(current_line);
+                }
+                "pip" => {
+                    self.consume("pip").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let source = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    instructions.push(Instruction::Pipe { source, stack });
+                    instruction_line_numbers.push(current_line);
+                }
+                // === inp 指令解析（顶层） ===
+                "inp" => {
+                    self.consume("inp").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    // 读取提示源：@变量@ 或 "字面量字符串"
+                    let prompt_token = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    let prompt_is_var = Self::is_variable(&prompt_token);
+                    let prompt_content = if prompt_is_var {
+                        prompt_token[1..prompt_token.len()-1].to_string()
+                    } else {
+                        // 去掉引号
+                        prompt_token.trim_matches('"').to_string()
+                    };
+                    // 读取目标栈名
+                    let stack = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    instructions.push(Instruction::Input {
+                        prompt_source: (prompt_content, prompt_is_var),
+                        stack,
+                    });
+                    instruction_line_numbers.push(current_line);
+                }
+                // === arg 指令解析（顶层） ===
+                "arg" => {
+                    self.consume("arg").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let stack_ref = self.next_arg().map_err(|_| self.create_error("UnexpectedEnd", 1002, &cmd))?;
+                    // 去除 @ 变量包裹符，获取纯栈名
+                    let stack_name = if Self::is_variable(&stack_ref) {
+                        stack_ref[1..stack_ref.len()-1].to_string()
+                    } else {
+                        stack_ref
+                    };
+                    instructions.push(Instruction::Arg(stack_name));
+                    instruction_line_numbers.push(current_line);
+                }
+                "fle" => {
+                    self.consume("fle").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_fle_instruction()
+                        .map_err(|e| self.create_error("FileParseError", 1015, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                "shm" => {
+                    self.consume("shm").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_shm_instruction()
+                        .map_err(|e| self.create_error("ShmParseError", 1016, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                "jsn" => {
+                    self.consume("jsn").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_jsn_instruction()
+                        .map_err(|e| self.create_error("JsonParseError", 1017, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                "clp" => {
+                    self.consume("clp").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_clp_instruction()
+                        .map_err(|e| self.create_error("ClipboardParseError", 1018, &e))?;
+                    instructions.push(instr);
                     instruction_line_numbers.push(current_line);
                 }
                 _ => {
