@@ -11,6 +11,7 @@ mod gui_engine;
 mod shm_engine;
 mod json_engine;
 mod clipboard_engine;
+mod dylib_engine;
 
 use qvm::QVM;
 use parser::Parser;

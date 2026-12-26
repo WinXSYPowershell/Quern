@@ -110,7 +110,7 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
-        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp")
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp" | "ldl" | "lib")
     }
 
     /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
@@ -325,6 +325,53 @@ impl Parser {
             _ => Err(format!("Unknown clp sub-command: {}", sub)),
         }
     }
+
+        /// 解析 ldl 指令：ldl "path.so" / ldl @var@
+    fn parse_ldl_instruction(&mut self) -> Result<Instruction, String> {
+        let path_token = self.next_arg()?;
+        let is_var = Self::is_variable(&path_token);
+        let content = if is_var {
+            path_token[1..path_token.len() - 1].to_string()
+        } else {
+            path_token.trim_matches('"').to_string()
+        };
+        Ok(Instruction::LoadLibrary { path: (content, is_var) })
+    }
+
+    /// 解析 lib 指令：lib run "func" arg1 arg2 ...
+    fn parse_lib_instruction(&mut self) -> Result<Instruction, String> {
+        self.consume("run")
+            .map_err(|_| "Expected 'run' after 'lib'".to_string())?;
+
+        let func_token = self.next_arg()?;
+        let func_is_var = Self::is_variable(&func_token);
+        let func = if func_is_var {
+            func_token[1..func_token.len() - 1].to_string()
+        } else {
+            func_token.trim_matches('"').to_string()
+        };
+
+        // 收集剩余参数，直到遇到关键字或 '}' 或 EOF
+        let mut args = Vec::new();
+        while self.pos < self.tokens.len() {
+            let next = self.tokens[self.pos].clone();
+            if Self::is_keyword(&next) || next == "}" {
+                break;
+            }
+            let arg_token = self.next_arg()?;
+            let arg_is_var = Self::is_variable(&arg_token);
+            let arg_content = if arg_is_var {
+                arg_token[1..arg_token.len() - 1].to_string()
+            } else {
+                arg_token.trim_matches('"').to_string()
+            };
+            args.push((arg_content, arg_is_var));
+        }
+
+        Ok(Instruction::LibCall { func: (func, func_is_var), args })
+    }
+
+
 
     /// 解析函数体块，返回 (指令列表, 行号列表)
     fn parse_block_with_lines(
@@ -585,6 +632,23 @@ impl Parser {
                     block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
+                                "ldl" => {
+                    self.consume("ldl")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_ldl_instruction()
+                        .map_err(|e| self.create_error("LibraryParseError", 1019, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+                "lib" => {
+                    self.consume("lib")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_lib_instruction()
+                        .map_err(|e| self.create_error("LibraryParseError", 1019, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+
                 _ => {
                     return Err(format!("Unknown command in block: {}", cmd));
                 }
@@ -854,6 +918,20 @@ impl Parser {
                     self.consume("clp").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
                     let instr = self.parse_clp_instruction()
                         .map_err(|e| self.create_error("ClipboardParseError", 1018, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                "ldl" => {
+                    self.consume("ldl").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_ldl_instruction()
+                        .map_err(|e| self.create_error("LibraryParseError", 1019, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                "lib" => {
+                    self.consume("lib").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_lib_instruction()
+                        .map_err(|e| self.create_error("LibraryParseError", 1019, &e))?;
                     instructions.push(instr);
                     instruction_line_numbers.push(current_line);
                 }

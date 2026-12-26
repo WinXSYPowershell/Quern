@@ -169,6 +169,17 @@ pub enum Instruction {
     /// clp wrt <src> — 将栈顶 / 字面量写入剪贴板
     /// source: (内容, 是否为变量)
     ClipboardWrite { source: (String, bool) },
+
+    // --- 动态库加载指令 ---
+    /// ldl "path.so" / @var@ — 加载动态库，路径可以是字面量或变量引用
+    /// path: (路径, 是否为变量)
+    LoadLibrary { path: (String, bool) },
+    /// lib run "func" @arg1@ @arg2@ — 调用已加载库中的函数
+    /// func: (函数名, 是否为变量)；args: 每个参数 (内容, 是否为变量)
+    LibCall {
+        func: (String, bool),
+        args: Vec<(String, bool)>,
+    },
 }
 
 // ============================================================

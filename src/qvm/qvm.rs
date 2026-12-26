@@ -8,6 +8,7 @@ use std::net::{TcpStream, Shutdown};
 use crate::shm_engine;
 use crate::json_engine;
 use crate::clipboard_engine;
+use crate::dylib_engine;
 
 // ============================================================
 // Host API 基础设施
@@ -1248,7 +1249,30 @@ impl QVM {
                 Instruction::JsonRead { path, json_path, stack } => {
                     json_engine::json_read(path, json_path, stack, &mut self.stacks);
                 }
-                // =====================================================
+                // ============================================================
+                // 剪贴板指令执行
+                // ============================================================
+                Instruction::ClipboardRead { index, stack } => {
+                    clipboard_engine::clipboard_read(*index, stack, &mut self.stacks);
+                }
+                Instruction::ClipboardWrite { source } => {
+                    let value = if source.1 {
+                        match self.get_stack_top(&source.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Warning: Variable '{}' not found, writing empty string.",
+                                    source.0
+                                );
+                                String::new()
+                            }
+                        }
+                    } else {
+                        source.0.clone()
+                    };
+                    clipboard_engine::clipboard_write(&value);
+                }
+
                 // ============================================================
                 // File 指令执行
                 // ============================================================
@@ -1283,6 +1307,73 @@ impl QVM {
                             }
                         },
                         Err(e) => eprintln!("Runtime Error: Failed to read file '{}': {}", path, e),
+                    }
+                }
+                // ============================================================
+                // 动态库指令执行
+                // ============================================================
+                Instruction::LoadLibrary { path } => {
+                    let real_path = if path.1 {
+                        match self.get_stack_top(&path.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Runtime Error: Variable '{}' not found for ldl.",
+                                    path.0
+                                );
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        path.0.clone()
+                    };
+
+                    if let Err(e) = dylib_engine::load_library(&real_path) {
+                        eprintln!("Runtime Error: {}", e);
+                    }
+                }
+                Instruction::LibCall { func, args } => {
+                    let real_func = if func.1 {
+                        match self.get_stack_top(&func.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Runtime Error: Variable '{}' not found for lib.",
+                                    func.0
+                                );
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        func.0.clone()
+                    };
+
+                    let mut real_args = Vec::with_capacity(args.len());
+                    for (arg, is_var) in args {
+                        let v = if *is_var {
+                            match self.get_stack_top(arg) {
+                                Some(v) => v,
+                                None => {
+                                    eprintln!(
+                                        "Warning: Variable '{}' not found, using empty string.",
+                                        arg
+                                    );
+                                    String::new()
+                                }
+                            }
+                        } else {
+                            arg.clone()
+                        };
+                        real_args.push(v);
+                    }
+
+                    match dylib_engine::call_library_function(&real_func, &real_args) {
+                        Ok(result) => {
+                            if !result.is_empty() {
+                                print!("{}", result);
+                            }
+                        }
+                        Err(e) => eprintln!("Runtime Error: {}", e),
                     }
                 }
                 Instruction::FileWrite { stack, path, mode } => {
@@ -1385,29 +1476,6 @@ impl QVM {
                     if let Err(e) = fs::write(path, out) {
                         eprintln!("Runtime Error: Failed to write file '{}': {}", path, e);
                     }
-                }
-                // ============================================================
-                // 剪贴板指令执行
-                // ============================================================
-                Instruction::ClipboardRead { index, stack } => {
-                    clipboard_engine::clipboard_read(*index, stack, &mut self.stacks);
-                }
-                Instruction::ClipboardWrite { source } => {
-                    let value = if source.1 {
-                        match self.get_stack_top(&source.0) {
-                            Some(v) => v,
-                            None => {
-                                eprintln!(
-                                    "Warning: Variable '{}' not found, writing empty string.",
-                                    source.0
-                                );
-                                String::new()
-                            }
-                        }
-                    } else {
-                        source.0.clone()
-                    };
-                    clipboard_engine::clipboard_write(&value);
                 }
             }
 
