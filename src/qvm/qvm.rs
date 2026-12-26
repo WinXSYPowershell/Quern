@@ -7,10 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, Shutdown};
 use crate::shm_engine;
 use crate::json_engine;
-<<<<<<< HEAD
 use crate::clipboard_engine;
-=======
->>>>>>> origin/main
 
 // ============================================================
 // Host API 基础设施
@@ -767,13 +764,9 @@ impl QVM {
                 }
                 Instruction::CallFunction(func_name) => {
                     if let Some(body) = functions.get(func_name) {
-<<<<<<< HEAD
                         stacker::maybe_grow(32 * 1024, 1024 * 1024, || {
                             self.execute_instructions(body, functions, &[], Some(func_name.clone()))
                         })?;
-=======
-                        self.execute_instructions(body, functions, &[], Some(func_name.clone()))?;
->>>>>>> origin/main
                     } else {
                         eprintln!("Runtime Error: Function '{}' not defined", func_name);
                     }
@@ -794,13 +787,9 @@ impl QVM {
                     if let (Some(l), Some(r)) = (left_val, right_val) {
                         if self.compare(&l, &r, op.clone()) {
                             if let Some(body) = functions.get(target_func) {
-<<<<<<< HEAD
                                 stacker::maybe_grow(32 * 1024, 1024 * 1024, || {
                                     self.execute_instructions(body, functions, &[], Some(target_func.clone()))
                                 })?;
-=======
-                                self.execute_instructions(body, functions, &[], Some(target_func.clone()))?;
->>>>>>> origin/main
                             } else {
                                 eprintln!("Runtime Error: Jump target function '{}' not defined", target_func);
                             }
@@ -1259,33 +1248,7 @@ impl QVM {
                 Instruction::JsonRead { path, json_path, stack } => {
                     json_engine::json_read(path, json_path, stack, &mut self.stacks);
                 }
-<<<<<<< HEAD
-                // ============================================================
-                // 剪贴板指令执行
-                // ============================================================
-                Instruction::ClipboardRead { index, stack } => {
-                    clipboard_engine::clipboard_read(*index, stack, &mut self.stacks);
-                }
-                Instruction::ClipboardWrite { source } => {
-                    let value = if source.1 {
-                        match self.get_stack_top(&source.0) {
-                            Some(v) => v,
-                            None => {
-                                eprintln!(
-                                    "Warning: Variable '{}' not found, writing empty string.",
-                                    source.0
-                                );
-                                String::new()
-                            }
-                        }
-                    } else {
-                        source.0.clone()
-                    };
-                    clipboard_engine::clipboard_write(&value);
-                }
-=======
->>>>>>> origin/main
-
+                // =====================================================
                 // ============================================================
                 // File 指令执行
                 // ============================================================
@@ -1422,6 +1385,29 @@ impl QVM {
                     if let Err(e) = fs::write(path, out) {
                         eprintln!("Runtime Error: Failed to write file '{}': {}", path, e);
                     }
+                }
+                // ============================================================
+                // 剪贴板指令执行
+                // ============================================================
+                Instruction::ClipboardRead { index, stack } => {
+                    clipboard_engine::clipboard_read(*index, stack, &mut self.stacks);
+                }
+                Instruction::ClipboardWrite { source } => {
+                    let value = if source.1 {
+                        match self.get_stack_top(&source.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Warning: Variable '{}' not found, writing empty string.",
+                                    source.0
+                                );
+                                String::new()
+                            }
+                        }
+                    } else {
+                        source.0.clone()
+                    };
+                    clipboard_engine::clipboard_write(&value);
                 }
             }
 

@@ -10,10 +10,7 @@ mod parser;
 mod gui_engine;
 mod shm_engine;
 mod json_engine;
-<<<<<<< HEAD
 mod clipboard_engine;
-=======
->>>>>>> origin/main
 
 use qvm::QVM;
 use parser::Parser;

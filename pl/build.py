@@ -120,6 +120,8 @@ def main():
 
     # 切换到项目根目录
     os.chdir(root_path)
+    _win_root = str(root_path).replace('\\', '/')
+    _wsl_root = f'/mnt/{_win_root[0].lower()}{_win_root[2:]}'
 
     # --- Rust 部分 ---
     def build_rust_windows():
@@ -210,8 +212,8 @@ def main():
 
     def build_cpp_linux():
         run_command([
-            "wsl", "g++", "/mnt/i/Quern/QuernProj/Quern/src/aot/main.cpp",
-            "-o", "/mnt/i/Quern/QuernProj/Quern/QuernBuild",
+            "wsl", "g++", f"{_wsl_root}/src/aot/main.cpp",
+            "-o", f"{_wsl_root}/QuernBuild",
             "-std=c++17", "-static", "-O3", "-Wall", "-Wextra",
             "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function",
             "-Wno-unused-but-set-variable", "-g1", "-fno-omit-frame-pointer"
@@ -277,8 +279,8 @@ def main():
 
     def build_qlm_linux():
         run_command([
-            "wsl", "g++", "/mnt/i/Quern/QuernProj/Quern/src/qlm/main.cpp",
-            "-o", "/mnt/i/Quern/QuernProj/Quern/QuernBuild",
+            "wsl", "g++", f"{_wsl_root}/src/qlm/main.cpp",
+            "-o", f"{_wsl_root}/QuernBuild",
             "-std=c++17", "-static", "-O3", "-Wall", "-Wextra",
             "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function",
             "-Wno-unused-but-set-variable", "-g1", "-fno-omit-frame-pointer"
@@ -301,8 +303,8 @@ def main():
 
     def build_update_linux():
         run_command([
-            "wsl", "g++", "/mnt/i/Quern/QuernProj/Quern/src/update/main.cpp",
-            "-o", "/mnt/i/Quern/QuernProj/Quern/Updater",
+            "wsl", "g++", f"{_wsl_root}/src/update/main.cpp",
+            "-o", f"{_wsl_root}/Updater",
             "-std=c++17", "-static", "-O3", "-Wall", "-Wextra",
             "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function",
             "-Wno-unused-but-set-variable", "-g1", "-fno-omit-frame-pointer"
@@ -360,8 +362,10 @@ def main():
 
     # --- 最终部署 ---
     try:
-        shutil.copytree("I:\\Quern\\Quern_Template\\Windows", "I:\\VW\\vw_sys\\user\\deft\\Quern", dirs_exist_ok=True)
-        shutil.copy2("I:\\Quern\\Quern_Template\\Windows\\Updater.exe", "I:\\VW\\vw_sys\\user\\deft\\Quern")
+        _deploy = os.environ.get("QUERN_DEPLOY_DIR")
+        if _deploy:
+            shutil.copytree(template_path / "Windows", _deploy, dirs_exist_ok=True)
+            shutil.copy2(template_path / "Windows" / "Updater.exe", _deploy)
     except Exception as e:
         print(f"[WARNING] 最终部署复制失败: {e}")
 

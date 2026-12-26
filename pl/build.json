@@ -1,15 +1,15 @@
 {
   "paths": {
-    "root": "I:/Quern/QuernProj/Quern",
-    "template": "I:/Quern/Quern_Template",
-    "output": "I:/Quern/Output",
-    "versions": "I:/Quern/versions"
+    "root": "D:/quern2/QuernProj/Quern",
+    "template": "D:/quern2/Quern_Template",
+    "output": "D:/quern2/output",
+    "versions": "D:/quern2/versions"
   },
   "tools": {
     "go": "F:/Apps/Coding/Go/bin/go.exe",
-    "seven_zip": "D:/7-Zip/7z.exe",
-    "inno_setup": "F:/InnoSetup7/ISCC.exe",
-    "rust": "F:/.cargo/bin/cargo.exe"
+    "seven_zip": "E:/7-Zip/7z.exe",
+    "inno_setup": "D:/Inno Setup 7/ISCC.exe",
+    "rust": "E:/Rust/.cargo/bin/cargo.exe"
   },
   "targets": {
     "rust_windows": true,
