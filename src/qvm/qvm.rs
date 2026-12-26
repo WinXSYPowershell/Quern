@@ -764,7 +764,9 @@ impl QVM {
                 }
                 Instruction::CallFunction(func_name) => {
                     if let Some(body) = functions.get(func_name) {
-                        self.execute_instructions(body, functions, &[], Some(func_name.clone()))?;
+                        stacker::maybe_grow(32 * 1024, 1024 * 1024, || {
+                            self.execute_instructions(body, functions, &[], Some(func_name.clone()))
+                        })?;
                     } else {
                         eprintln!("Runtime Error: Function '{}' not defined", func_name);
                     }
@@ -785,7 +787,9 @@ impl QVM {
                     if let (Some(l), Some(r)) = (left_val, right_val) {
                         if self.compare(&l, &r, op.clone()) {
                             if let Some(body) = functions.get(target_func) {
-                                self.execute_instructions(body, functions, &[], Some(target_func.clone()))?;
+                                stacker::maybe_grow(32 * 1024, 1024 * 1024, || {
+                                    self.execute_instructions(body, functions, &[], Some(target_func.clone()))
+                                })?;
                             } else {
                                 eprintln!("Runtime Error: Jump target function '{}' not defined", target_func);
                             }
