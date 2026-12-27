@@ -180,6 +180,7 @@ pub enum Instruction {
         func: (String, bool),
         args: Vec<(String, bool)>,
     },
+    Stop { target: (String, bool) },
 }
 
 // ============================================================

@@ -547,6 +547,21 @@ pub struct QVM {
     conn_counter: u64,
     /// 命令行传入的程序参数（通过 -- 分隔符传递）
     program_args: Vec<String>,
+
+    /// 终止信号：
+    /// - None: 正常
+    /// - Some(StopAll): 退出整个程序
+    /// - Some(StopFunction(name)): 终止指定函数
+    stop_signal: Option<StopSignal>,
+}
+
+/// 终止信号类型
+#[derive(Debug, Clone)]
+pub enum StopSignal {
+    /// 退出整个程序
+    StopAll,
+    /// 终止指定函数
+    StopFunction(String),
 }
 
 impl QVM {
@@ -562,6 +577,7 @@ impl QVM {
             connections: HashMap::new(),
             conn_counter: 0,
             program_args: Vec::new(),
+            stop_signal: None,
         }
     }
 
@@ -583,11 +599,19 @@ impl QVM {
     /// 执行完整程序
     pub fn execute(&mut self, program: &Program) {
         self.last_error = None;
+        self.stop_signal = None;
         if let Err(e) = self.execute_instructions(&program.instructions, &program.functions, &program.instruction_line_numbers, None) {
             // [修复 E0382] 先打印再move，避免借用已移动的值
             eprintln!("Runtime Error: {}", e);
             self.last_error = Some(e);
         }
+        
+        // stp all：退出整个进程
+        if let Some(StopSignal::StopAll) = self.stop_signal {
+            std::process::exit(0);
+        }
+        // stp "函数名"：只清除信号，程序继续
+        self.stop_signal = None;
     }
 
     /// 执行单条命令字符串（FFI入口）
@@ -675,6 +699,20 @@ impl QVM {
     ) -> Result<(), String> {
         self.current_function = function_name;
         for (idx, instr) in instructions.iter().enumerate() {
+            // 检查终止信号：若当前函数被要求终止，或程序要求退出，立即返回
+            if let Some(sig) = &self.stop_signal {
+                match sig {
+                    StopSignal::StopAll => {
+                        return Ok(());
+                    }
+                    StopSignal::StopFunction(name) => {
+                        if self.current_function.as_deref() == Some(name.as_str()) {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+
             self.current_instruction_idx = idx;
 
             // 获取当前指令的行号
@@ -768,6 +806,15 @@ impl QVM {
                         stacker::maybe_grow(32 * 1024, 1024 * 1024, || {
                             self.execute_instructions(body, functions, &[], Some(func_name.clone()))
                         })?;
+                        // 若被调用函数内部触发 StopAll，或 terminate 的目标正是当前函数，向上传播
+                        if let Some(StopSignal::StopAll) = self.stop_signal {
+                            return Ok(());
+                        }
+                        if let Some(StopSignal::StopFunction(name)) = &self.stop_signal {
+                            if self.current_function.as_deref() == Some(name.as_str()) {
+                                return Ok(());
+                            }
+                        }
                     } else {
                         eprintln!("Runtime Error: Function '{}' not defined", func_name);
                     }
@@ -791,6 +838,15 @@ impl QVM {
                                 stacker::maybe_grow(32 * 1024, 1024 * 1024, || {
                                     self.execute_instructions(body, functions, &[], Some(target_func.clone()))
                                 })?;
+                                // 传播终止信号
+                                if let Some(StopSignal::StopAll) = self.stop_signal {
+                                    return Ok(());
+                                }
+                                if let Some(StopSignal::StopFunction(name)) = &self.stop_signal {
+                                    if self.current_function.as_deref() == Some(name.as_str()) {
+                                        return Ok(());
+                                    }
+                                }
                             } else {
                                 eprintln!("Runtime Error: Jump target function '{}' not defined", target_func);
                             }
@@ -1374,6 +1430,33 @@ impl QVM {
                             }
                         }
                         Err(e) => eprintln!("Runtime Error: {}", e),
+                    }
+                }
+                // ============================================================
+                // 终止指令执行
+                // ============================================================
+                Instruction::Stop { target } => {
+                    let real_target = if target.1 {
+                        match self.get_stack_top(&target.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Runtime Error: Variable '{}' not found for stp.",
+                                    target.0
+                                );
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        target.0.clone()
+                    };
+
+                    if real_target == "all" {
+                        self.stop_signal = Some(StopSignal::StopAll);
+                        return Ok(()); // 立即退出当前指令流，交由上层递归继续传播
+                    } else {
+                        self.stop_signal = Some(StopSignal::StopFunction(real_target));
+                        return Ok(());
                     }
                 }
                 Instruction::FileWrite { stack, path, mode } => {

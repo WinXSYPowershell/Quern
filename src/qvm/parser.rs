@@ -110,7 +110,7 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
-        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp" | "ldl" | "lib")
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp" | "ldl" | "lib" | "stp")
     }
 
     /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
@@ -369,6 +369,18 @@ impl Parser {
         }
 
         Ok(Instruction::LibCall { func: (func, func_is_var), args })
+    }
+
+    /// 解析 stp 指令：stp "函数名" / stp @var@ / stp all
+    fn parse_stp_instruction(&mut self) -> Result<Instruction, String> {
+        let token = self.next_arg()?;
+        let is_var = Self::is_variable(&token);
+        let content = if is_var {
+            token[1..token.len() - 1].to_string()
+        } else {
+            token.trim_matches('"').to_string()
+        };
+        Ok(Instruction::Stop { target: (content, is_var) })
     }
 
 
@@ -647,6 +659,20 @@ impl Parser {
                         .map_err(|e| self.create_error("LibraryParseError", 1019, &e).to_string())?;
                     block_instrs.push(instr);
                     block_line_numbers.push(current_line);
+                }
+                "stp" => {
+                    self.consume("stp")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_stp_instruction()
+                        .map_err(|e| self.create_error("StopParseError", 1020, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
+                }
+                _ => {
+                    return Err(format!("Unknown command in block: {}", cmd));
+                }
+                _ => {
+                    return Err(format!("Unknown command in block: {}", cmd));
                 }
 
                 _ => {
@@ -934,6 +960,19 @@ impl Parser {
                         .map_err(|e| self.create_error("LibraryParseError", 1019, &e))?;
                     instructions.push(instr);
                     instruction_line_numbers.push(current_line);
+                }
+                "stp" => {
+                    self.consume("stp").map_err(|_| self.create_error("MissingArgument", 1001, &cmd))?;
+                    let instr = self.parse_stp_instruction()
+                        .map_err(|e| self.create_error("StopParseError", 1020, &e))?;
+                    instructions.push(instr);
+                    instruction_line_numbers.push(current_line);
+                }
+                _ => {
+                    return Err(self.create_error("UnknownCommand", 1000, &cmd));
+                }
+                _ => {
+                    return Err(self.create_error("UnknownCommand", 1000, &cmd));
                 }
                 _ => {
                     return Err(self.create_error("UnknownCommand", 1000, &cmd));
