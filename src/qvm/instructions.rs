@@ -181,6 +181,11 @@ pub enum Instruction {
         args: Vec<(String, bool)>,
     },
     Stop { target: (String, bool) },
+    // --- 返回码指令 ---
+    /// stp ret <code> — 终止当前函数并记录返回码（code 可为字面量或 @变量@）
+    StopReturn { code: (String, bool) },
+    /// rad ret "函数名" @stack@ — 把指定函数最近一次返回码压入栈
+    ReadReturn { func: (String, bool), stack: String },
 }
 
 // ============================================================
@@ -244,4 +249,6 @@ pub struct Program {
     pub instruction_line_numbers: Vec<usize>,
     /// 每个函数体中指令对应的源文件行号
     pub function_line_numbers: HashMap<String, Vec<usize>>,
+    /// 每个函数最近一次执行的返回码（由 `stp ret` 写入，由 `rad ret` 读取）
+    pub function_returns: HashMap<String, String>,
 }

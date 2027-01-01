@@ -110,7 +110,7 @@ impl Parser {
 
     /// 判断一个token是否是指令关键字
     fn is_keyword(token: &str) -> bool {
-        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp" | "ldl" | "lib" | "stp")
+        matches!(token, "crt" | "psh" | "pop" | "out" | "otn" | "del" | "fnc" | "cal" | "jmp" | "hcl" | "skt" | "snd" | "rcv" | "cls" | "gui" | "pip" | "inp" | "arg" | "fle" | "shm" | "jsn" | "clp" | "ldl" | "lib" | "stp" | "rad")
     }
 
     /// 解析 GUI 窗口块：tit/lbl/btn/txt 等控件命令
@@ -371,9 +371,22 @@ impl Parser {
         Ok(Instruction::LibCall { func: (func, func_is_var), args })
     }
 
-    /// 解析 stp 指令：stp "函数名" / stp @var@ / stp all
+    /// 解析 stp 指令：stp "函数名" / stp @var@ / stp all / stp ret <code>
     fn parse_stp_instruction(&mut self) -> Result<Instruction, String> {
         let token = self.next_arg()?;
+
+        // stp ret <code> — 返回码形式
+        if token == "ret" {
+            let code_token = self.next_arg()?;
+            let code_is_var = Self::is_variable(&code_token);
+            let code = if code_is_var {
+                code_token[1..code_token.len() - 1].to_string()
+            } else {
+                code_token.trim_matches('"').to_string()
+            };
+            return Ok(Instruction::StopReturn { code: (code, code_is_var) });
+        }
+
         let is_var = Self::is_variable(&token);
         let content = if is_var {
             token[1..token.len() - 1].to_string()
@@ -381,6 +394,28 @@ impl Parser {
             token.trim_matches('"').to_string()
         };
         Ok(Instruction::Stop { target: (content, is_var) })
+    }
+
+    /// 解析 rad 指令：rad ret "函数名" @stack@
+    fn parse_rad_instruction(&mut self) -> Result<Instruction, String> {
+        let sub = self.next_arg()?;
+        if sub != "ret" {
+            return Err(format!("Unknown rad sub-command: {}", sub));
+        }
+        let func_token = self.next_arg()?;
+        let func_is_var = Self::is_variable(&func_token);
+        let func = if func_is_var {
+            func_token[1..func_token.len() - 1].to_string()
+        } else {
+            func_token.trim_matches('"').to_string()
+        };
+        let stack_ref = self.next_arg()?;
+        let stack = if Self::is_variable(&stack_ref) {
+            stack_ref[1..stack_ref.len() - 1].to_string()
+        } else {
+            stack_ref
+        };
+        Ok(Instruction::ReadReturn { func: (func, func_is_var), stack })
     }
 
 
@@ -668,11 +703,13 @@ impl Parser {
                     block_instrs.push(instr);
                     block_line_numbers.push(current_line);
                 }
-                _ => {
-                    return Err(format!("Unknown command in block: {}", cmd));
-                }
-                _ => {
-                    return Err(format!("Unknown command in block: {}", cmd));
+                "rad" => {
+                    self.consume("rad")
+                        .map_err(|_| self.create_error("MissingArgument", 1001, &cmd).to_string())?;
+                    let instr = self.parse_rad_instruction()
+                        .map_err(|e| self.create_error("ReturnParseError", 1021, &e).to_string())?;
+                    block_instrs.push(instr);
+                    block_line_numbers.push(current_line);
                 }
 
                 _ => {
@@ -985,6 +1022,7 @@ impl Parser {
             functions,
             instruction_line_numbers,
             function_line_numbers,
+            function_returns: HashMap::new(),
         })
     }
 

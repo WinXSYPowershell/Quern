@@ -548,6 +548,9 @@ pub struct QVM {
     /// 命令行传入的程序参数（通过 -- 分隔符传递）
     program_args: Vec<String>,
 
+    /// 每个函数最近一次 `stp ret` 记录的返回码：函数名 -> 返回码
+    function_returns: HashMap<String, String>,
+
     /// 终止信号：
     /// - None: 正常
     /// - Some(StopAll): 退出整个程序
@@ -562,6 +565,8 @@ pub enum StopSignal {
     StopAll,
     /// 终止指定函数
     StopFunction(String),
+    /// 终止当前函数并携带返回码：函数名 -> 返回码
+    StopFunctionWithReturn(String, String),
 }
 
 impl QVM {
@@ -577,6 +582,7 @@ impl QVM {
             connections: HashMap::new(),
             conn_counter: 0,
             program_args: Vec::new(),
+            function_returns: HashMap::new(),
             stop_signal: None,
         }
     }
@@ -610,7 +616,8 @@ impl QVM {
         if let Some(StopSignal::StopAll) = self.stop_signal {
             std::process::exit(0);
         }
-        // stp "函数名"：只清除信号，程序继续
+        // stp ret 在顶层触发：也已归入 StopAll 分支处理
+        // stp "函数名" / stp ret：只清除信号，程序继续
         self.stop_signal = None;
     }
 
@@ -706,6 +713,11 @@ impl QVM {
                         return Ok(());
                     }
                     StopSignal::StopFunction(name) => {
+                        if self.current_function.as_deref() == Some(name.as_str()) {
+                            return Ok(());
+                        }
+                    }
+                    StopSignal::StopFunctionWithReturn(name, _) => {
                         if self.current_function.as_deref() == Some(name.as_str()) {
                             return Ok(());
                         }
@@ -815,6 +827,15 @@ impl QVM {
                                 return Ok(());
                             }
                         }
+                        // 带返回码的终止：把返回码记到被调函数名下，然后清除信号
+                        if let Some(StopSignal::StopFunctionWithReturn(name, code)) = &self.stop_signal {
+                            let name = name.clone();
+                            let code = code.clone();
+                            if self.current_function.as_deref() == Some(name.as_str()) {
+                                self.function_returns.insert(name, code);
+                                self.stop_signal = None;
+                            }
+                        }
                     } else {
                         eprintln!("Runtime Error: Function '{}' not defined", func_name);
                     }
@@ -839,12 +860,21 @@ impl QVM {
                                     self.execute_instructions(body, functions, &[], Some(target_func.clone()))
                                 })?;
                                 // 传播终止信号
+                                // 传播终止信号
                                 if let Some(StopSignal::StopAll) = self.stop_signal {
                                     return Ok(());
                                 }
                                 if let Some(StopSignal::StopFunction(name)) = &self.stop_signal {
                                     if self.current_function.as_deref() == Some(name.as_str()) {
                                         return Ok(());
+                                    }
+                                }
+                                if let Some(StopSignal::StopFunctionWithReturn(name, code)) = &self.stop_signal {
+                                    let name = name.clone();
+                                    let code = code.clone();
+                                    if self.current_function.as_deref() == Some(name.as_str()) {
+                                        self.function_returns.insert(name, code);
+                                        self.stop_signal = None;
                                     }
                                 }
                             } else {
@@ -1457,6 +1487,79 @@ impl QVM {
                     } else {
                         self.stop_signal = Some(StopSignal::StopFunction(real_target));
                         return Ok(());
+                    }
+                }
+                                // ============================================================
+                // 返回码指令
+                // ============================================================
+                Instruction::StopReturn { code } => {
+                    let real_code = if code.1 {
+                        match self.get_stack_top(&code.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Runtime Error: Variable '{}' not found for stp ret.",
+                                    code.0
+                                );
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        code.0.clone()
+                    };
+
+                    // 终止当前函数；若在顶层（无函数上下文），则直接退出整个程序
+                    match self.current_function.clone() {
+                        Some(func_name) => {
+                            self.function_returns.insert(func_name.clone(), real_code.clone());
+                            self.stop_signal =
+                                Some(StopSignal::StopFunctionWithReturn(func_name, real_code));
+                        }
+                        None => {
+                            // 顶层 stp ret：记录到特殊键 "__main__"，并以 StopAll 退出
+                            self.function_returns
+                                .insert("__main__".to_string(), real_code);
+                            self.stop_signal = Some(StopSignal::StopAll);
+                        }
+                    }
+                    return Ok(());
+                }
+                Instruction::ReadReturn { func, stack } => {
+                    let real_func = if func.1 {
+                        match self.get_stack_top(&func.0) {
+                            Some(v) => v,
+                            None => {
+                                eprintln!(
+                                    "Runtime Error: Variable '{}' not found for rad ret.",
+                                    func.0
+                                );
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        func.0.clone()
+                    };
+
+                    match self.function_returns.get(&real_func) {
+                        Some(code) => {
+                            if let Some(stack_data) = self.stacks.get_mut(stack) {
+                                stack_data.push(code.clone());
+                            } else {
+                                eprintln!("Runtime Error: Stack '{}' not found", stack);
+                            }
+                        }
+                        None => {
+                            // 函数尚未执行过 / 从未 stp ret：压入空串，并给出提示
+                            eprintln!(
+                                "Warning: No return code recorded for function '{}', pushing empty string.",
+                                real_func
+                            );
+                            if let Some(stack_data) = self.stacks.get_mut(stack) {
+                                stack_data.push(String::new());
+                            } else {
+                                eprintln!("Runtime Error: Stack '{}' not found", stack);
+                            }
+                        }
                     }
                 }
                 Instruction::FileWrite { stack, path, mode } => {
